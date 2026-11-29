@@ -1,6 +1,6 @@
 # Project Structure
 
-<!-- wf:regen:stamp emitter=2 map_fp=composite:b56417fffcd174df67437ffb9bbf12be75aa099c05bf6a3a92537929de14a647 -->
+<!-- wf:regen:stamp emitter=2 map_fp=composite:05ed231dabe61e64946e93c61dcfe1bb95e0a4800f7ccd43591a0c5f0acf4328 -->
 
 <!-- wf:regen:annotations -->
 # Mellifera — Project Structure
@@ -1349,9 +1349,19 @@ From the enhanced objective (nice-to-have unless marked blocking):
 ## Directory Layout
 
 ```
-external-jav-plugins/
-├── .claude/             # 7 files
-│   └── skills/  # 7 files
+dynamic-metadata-filters/
+├── .claude/             # 12 files
+│   ├── projects/  # 1 files
+│   │   └── -Users-aldfiar-projects-go-mellifera/  # 1 files
+│   │       └── memory/  # 1 files
+│   │           └── comment-noise-audit-2026-11.md
+│   └── skills/    # 11 files
+│       ├── adb-local/        # 3 files
+│       │   ├── SKILL.md
+│       │   ├── relay_pair.py
+│       │   └── relay_serve.py
+│       ├── go-clean-code/    # 1 files
+│       │   └── SKILL.md
 │       ├── mellifera-build/  # 6 files
 │       │   ├── module-template/  # 4 files
 │       │   │   ├── README.md
@@ -1366,6 +1376,9 @@ external-jav-plugins/
 ├── .github/             # 1 files
 │   └── workflows/  # 1 files
 │       └── docker.yml
+├── .playwright-cli/     # 2 files
+│   ├── console-2026-11-04T17-16-40-915Z.log
+│   └── page-2026-11-04T17-16-41-011Z.yml
 ├── android/             # 119 files
 │   ├── apk/                 # 1 files
 │   │   └── .gitkeep
@@ -1980,34 +1993,7 @@ external-jav-plugins/
 │   │   │   ├── .openspec.yaml
 │   │   │   ├── proposal.md
 │   │   │   └── tasks.md
-│   │   ├── android-tv-app/                       # 18 files
-│   │   │   ├── contracts/      # 1 files
-│   │   │   │   └── 7.1-wire-joints.md
-│   │   │   ├── handoffs/       # 2 files
-│   │   │   │   ├── session.md
-│   │   │   │   └── wf-surveyor.md
-│   │   │   ├── specs/          # 4 files
-│   │   │   │   ├── android-app-delivery/  # 1 files
-│   │   │   │   │   └── spec.md
-│   │   │   │   ├── android-tv-client/     # 1 files
-│   │   │   │   │   └── spec.md
-│   │   │   │   ├── device-pairing/        # 1 files
-│   │   │   │   │   └── spec.md
-│   │   │   │   └── device-telemetry/      # 1 files
-│   │   │   │       └── spec.md
-│   │   │   ├── tasks/          # 5 files
-│   │   │   │   ├── 1.2.md
-│   │   │   │   ├── 1.3.md
-│   │   │   │   ├── 5.1.md
-│   │   │   │   ├── 5.11.md
-│   │   │   │   └── 5.5.md
-│   │   │   ├── .openspec.yaml
-│   │   │   ├── README.md
-│   │   │   ├── design.md
-│   │   │   ├── integration.md
-│   │   │   ├── proposal.md
-│   │   │   └── tasks.md
-│   │   ├── archive/                              # 664 files
+│   │   ├── archive/                              # 682 files
 │   │   │   ├── 2026-10-06-web-ui-phase-2/                          # 7 files
 │   │   │   │   ├── specs/          # 1 files
 │   │   │   │   │   └── web-ui/  # 1 files
@@ -2952,6 +2938,33 @@ external-jav-plugins/
 │   │   │   │   ├── proposal.md
 │   │   │   │   ├── review.md
 │   │   │   │   └── tasks.md
+│   │   │   ├── 2026-11-27-android-tv-app/                          # 18 files
+│   │   │   │   ├── contracts/      # 1 files
+│   │   │   │   │   └── 7.1-wire-joints.md
+│   │   │   │   ├── handoffs/       # 2 files
+│   │   │   │   │   ├── session.md
+│   │   │   │   │   └── wf-surveyor.md
+│   │   │   │   ├── specs/          # 4 files
+│   │   │   │   │   ├── android-app-delivery/  # 1 files
+│   │   │   │   │   │   └── spec.md
+│   │   │   │   │   ├── android-tv-client/     # 1 files
+│   │   │   │   │   │   └── spec.md
+│   │   │   │   │   ├── device-pairing/        # 1 files
+│   │   │   │   │   │   └── spec.md
+│   │   │   │   │   └── device-telemetry/      # 1 files
+│   │   │   │   │       └── spec.md
+│   │   │   │   ├── tasks/          # 5 files
+│   │   │   │   │   ├── 1.2.md
+│   │   │   │   │   ├── 1.3.md
+│   │   │   │   │   ├── 5.1.md
+│   │   │   │   │   ├── 5.11.md
+│   │   │   │   │   └── 5.5.md
+│   │   │   │   ├── .openspec.yaml
+│   │   │   │   ├── README.md
+│   │   │   │   ├── design.md
+│   │   │   │   ├── integration.md
+│   │   │   │   ├── proposal.md
+│   │   │   │   └── tasks.md
 │   │   │   ├── 2026-11-27-external-plugins/                        # 11 files
 │   │   │   │   ├── specs/          # 3 files
 │   │   │   │   │   ├── async-enrichment/      # 1 files
@@ -3358,21 +3371,27 @@ external-jav-plugins/
 
 ## Generated artifacts
 
-- `.tmp/.source_map.json` — source map (files=720; auto-built on miss/stale by `wf index` consumers)
-- `.tmp/.project_context.json` — ABSENT (placeholder; context-derived fields unset — run /analyze)
+- `.tmp/.source_map.json` — source map (files=722; auto-built on miss/stale by `wf index` consumers)
+- `.tmp/.project_context.json` — project context (/analyze is its only writer): project=? kind=?
 
 ## File Counts
 
 | directory | tracked files |
 | --- | --- |
-| .claude/ | 7 |
-| .claude/skills/ | 7 |
+| .claude/ | 12 |
+| .claude/projects/ | 1 |
+| .claude/projects/-Users-aldfiar-projects-go-mellifera/ | 1 |
+| .claude/projects/-Users-aldfiar-projects-go-mellifera/memory/ | 1 |
+| .claude/skills/ | 11 |
+| .claude/skills/adb-local/ | 3 |
+| .claude/skills/go-clean-code/ | 1 |
 | .claude/skills/mellifera-build/ | 6 |
 | .claude/skills/mellifera-build/module-template/ | 4 |
 | .claude/skills/mellifera-build/scripts/ | 1 |
 | .claude/skills/mellifera-ui/ | 1 |
 | .github/ | 1 |
 | .github/workflows/ | 1 |
+| .playwright-cli/ | 2 |
 | android/ | 119 |
 | android/apk/ | 1 |
 | android/gradle/ | 2 |
@@ -3458,16 +3477,7 @@ external-jav-plugins/
 | openspec/changes/2026-10-30-frontier-pinned-eviction/ | 4 |
 | openspec/changes/2026-10-30-frontier-pinned-eviction/specs/ | 1 |
 | openspec/changes/2026-10-30-frontier-pinned-eviction/specs/packaged-playback/ | 1 |
-| openspec/changes/android-tv-app/ | 18 |
-| openspec/changes/android-tv-app/contracts/ | 1 |
-| openspec/changes/android-tv-app/handoffs/ | 2 |
-| openspec/changes/android-tv-app/specs/ | 4 |
-| openspec/changes/android-tv-app/specs/android-app-delivery/ | 1 |
-| openspec/changes/android-tv-app/specs/android-tv-client/ | 1 |
-| openspec/changes/android-tv-app/specs/device-pairing/ | 1 |
-| openspec/changes/android-tv-app/specs/device-telemetry/ | 1 |
-| openspec/changes/android-tv-app/tasks/ | 5 |
-| openspec/changes/archive/ | 664 |
+| openspec/changes/archive/ | 682 |
 | openspec/changes/archive/2026-10-06-web-ui-phase-2/ | 7 |
 | openspec/changes/archive/2026-10-06-web-ui-phase-2/specs/ | 1 |
 | openspec/changes/archive/2026-10-06-web-ui-phase-2/specs/web-ui/ | 1 |
@@ -3760,6 +3770,15 @@ external-jav-plugins/
 | openspec/changes/archive/2026-11-26-tv-style-parity/specs/ | 1 |
 | openspec/changes/archive/2026-11-26-tv-style-parity/specs/android-tv-client/ | 1 |
 | openspec/changes/archive/2026-11-26-tv-style-parity/tasks/ | 2 |
+| openspec/changes/archive/2026-11-27-android-tv-app/ | 18 |
+| openspec/changes/archive/2026-11-27-android-tv-app/contracts/ | 1 |
+| openspec/changes/archive/2026-11-27-android-tv-app/handoffs/ | 2 |
+| openspec/changes/archive/2026-11-27-android-tv-app/specs/ | 4 |
+| openspec/changes/archive/2026-11-27-android-tv-app/specs/android-app-delivery/ | 1 |
+| openspec/changes/archive/2026-11-27-android-tv-app/specs/android-tv-client/ | 1 |
+| openspec/changes/archive/2026-11-27-android-tv-app/specs/device-pairing/ | 1 |
+| openspec/changes/archive/2026-11-27-android-tv-app/specs/device-telemetry/ | 1 |
+| openspec/changes/archive/2026-11-27-android-tv-app/tasks/ | 5 |
 | openspec/changes/archive/2026-11-27-external-plugins/ | 11 |
 | openspec/changes/archive/2026-11-27-external-plugins/specs/ | 3 |
 | openspec/changes/archive/2026-11-27-external-plugins/specs/async-enrichment/ | 1 |

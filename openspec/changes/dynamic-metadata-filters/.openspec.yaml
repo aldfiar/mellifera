@@ -1,0 +1,4 @@
+schema: lite
+created: 2026-11-29
+goal: Filter listings by convention facts (cast/studio/genres) resolved from the
+  single resolver walk; SPA and TV driven by served params
