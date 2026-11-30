@@ -41,7 +41,7 @@ type grabberImpl struct {
 	ffmpegPath            string        // ffmpeg binary to invoke (default "ffmpeg")
 	dataDir               string        // thumbs root (MELLIFERA_DATA_DIR semantics)
 	seek                  time.Duration // default seek into the file (default 300s)
-	grabTimeout           time.Duration // per-grab ffmpeg deadline (default 30s)
+	grabTimeout           time.Duration // BASE per-grab ffmpeg deadline, scaled by the probe (default 30s)
 }
 
 // newGrabber fills the zero-value knobs with the shipped defaults.
@@ -117,7 +117,7 @@ func (g *grabberImpl) Convert(ctx context.Context, req *metadatav1.ConvertReques
 	}
 	seek := resolveSeek(g.seek, q)
 	out := thumbPath(g.dataDir, seriesRel, rel)
-	warning := grabFrame(ctx, g.ffmpegPath, abs, out, seek, g.grabTimeout)
+	warning := grabFrame(ctx, g.ffmpegPath, abs, out, seek, resolveGrabTimeout(g.grabTimeout, q))
 	// The parent context cancelling mid-grab is the ONLY hard failure; every
 	// other grabFrame outcome is a per-source warning (soft-fail).
 	if err := ctx.Err(); err != nil {
@@ -177,6 +177,24 @@ func resolveSeek(def time.Duration, q map[string]*structpb.Value) time.Duration 
 		}
 	}
 	return seek
+}
+
+// resolveGrabTimeout derives the grab deadline from the query: the base
+// exactly, when the probe is absent or non-positive (short/unknown files
+// keep the tight default); otherwise base plus grabTimeoutPerMinute per
+// WHOLE elapsed probe minute — a heavy decode over a long file simply
+// takes longer — clamped at grabTimeoutMax so a pathological duration
+// never unbounds the wait.
+func resolveGrabTimeout(base time.Duration, q map[string]*structpb.Value) time.Duration {
+	d := q["probe_duration_seconds"].GetNumberValue()
+	if d <= 0 {
+		return base
+	}
+	deadline := base + time.Duration(int64(d/60))*grabTimeoutPerMinute
+	if deadline > grabTimeoutMax {
+		return grabTimeoutMax
+	}
+	return deadline
 }
 
 // thumbPath mints the deterministic thumbnail location per the design's path
