@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -663,4 +664,57 @@ func TestFacetCarriesDeclared(t *testing.T) {
 			t.Fatal("facetCarries(factsOnly, …, studio=Solo Facts) = false, want the facts scalar")
 		}
 	})
+}
+
+// TestFacetDocsGrain pins the facet doc input's module grain: serial
+// libraries count their series documents, every other module counts its
+// TOP-LEVEL item documents (the /items listing grain — a chip count and its
+// paged stream agree); tombstoned rows contribute nothing on both grains.
+func TestFacetDocsGrain(t *testing.T) {
+	st, ctx, w := facetDeclarationFixture(t)
+
+	serials, err := st.CreateLibrary(ctx, "serial", "/data/grain-serial", "Serials")
+	if err != nil {
+		t.Fatalf("CreateLibrary serial: %v", err)
+	}
+	browsePutSeries(t, st, ctx, serials, "Грайнд", "")
+	browsePutSeries(t, st, ctx, serials, "Гробница", "deleted")
+
+	items, err := st.CreateLibrary(ctx, "declared", "/data/grain-items", "Items")
+	if err != nil {
+		t.Fatalf("CreateLibrary declared: %v", err)
+	}
+	if err := st.PutItem(ctx, store.Item{
+		ID: "it_top", ModuleID: "declared", LibraryID: items, FileID: "f_top",
+		RelativePath: "Movie.mkv",
+		Document:     []byte(`{"sources": {"euro-parser": {"title": "T", "studio": "Sunrise", "cast": [{"name": "DakotaQ"}]}}}`),
+	}); err != nil {
+		t.Fatalf("PutItem top: %v", err)
+	}
+	// A nested file: top-level law excludes it from the listing, so it is
+	// excluded from the chips too.
+	if err := st.PutItem(ctx, store.Item{
+		ID: "it_nested", ModuleID: "declared", LibraryID: items, FileID: "f_nested",
+		RelativePath: "sub/Nested.mkv",
+		Document:     []byte(`{"sources": {"euro-parser": {"title": "N"}}}`),
+	}); err != nil {
+		t.Fatalf("PutItem nested: %v", err)
+	}
+	if err := st.PutItem(ctx, store.Item{
+		ID: "it_dead", ModuleID: "declared", LibraryID: items, FileID: "f_dead",
+		RelativePath: "Dead.mkv", Status: "deleted",
+		Document: []byte(`{"sources": {}}`),
+	}); err != nil {
+		t.Fatalf("PutItem dead: %v", err)
+	}
+
+	serialDocs := w.Deps.FacetDocs(strconv.FormatInt(serials, 10))
+	if len(serialDocs) != 1 || !strings.Contains(string(serialDocs[0]), browseAriaDoc) {
+		t.Fatalf("serial facetDocs = %d docs, want exactly the live series doc", len(serialDocs))
+	}
+
+	itemDocs := w.Deps.FacetDocs(strconv.FormatInt(items, 10))
+	if len(itemDocs) != 1 || !strings.Contains(string(itemDocs[0]), "DakotaQ") {
+		t.Fatalf("items facetDocs = %d docs, want exactly the top-level live item (nested + deleted excluded)", len(itemDocs))
+	}
 }

@@ -228,12 +228,24 @@ func (c *browseComposer) resolver(libraryID string, raw json.RawMessage) map[str
 	return n.MetadataFor(raw)
 }
 
-// facetDocs reads one library's raw series documents (browse.Deps.FacetDocs)
-// — the targeted facet recompute's input; tombstoned rows contribute nothing.
+// facetDocs reads one library's raw documents at the library's module grain
+// (browse.Deps.FacetDocs): series rows for serial modules — the grain the
+// About panel serves — and top-level item documents for every other module,
+// whose listings are items-grain (the facets must count exactly what the
+// chips filter). Tombstoned rows contribute nothing on either grain.
 func (c *browseComposer) facetDocs(libraryID string) []json.RawMessage {
 	id, err := strconv.ParseInt(libraryID, 10, 64)
 	if err != nil {
 		return nil
+	}
+	lib, err := c.st.GetLibrary(context.Background(), id, access.System())
+	if err != nil {
+		slog.Warn("browse: facet doc library read failed", "library", libraryID, "error", err)
+		return nil
+	}
+	mod, err := c.reg.Get(lib.ModuleID)
+	if err != nil || mod.MediaType != "serial" {
+		return c.itemDocs(id)
 	}
 	rows, err := c.st.QuerySeries(context.Background(), id, "", access.System())
 	if err != nil {
@@ -248,6 +260,28 @@ func (c *browseComposer) facetDocs(libraryID string) []json.RawMessage {
 		docs = append(docs, sr.Document)
 	}
 	return docs
+}
+
+// itemDocs pages one library's top-level item documents — the /items
+// listing grain, so a chip count and its paged stream agree byte-for-byte.
+func (c *browseComposer) itemDocs(id int64) []json.RawMessage {
+	docs := make([]json.RawMessage, 0, 256)
+	for offset := 0; ; offset += browseWalkBatch {
+		batch, err := c.st.QueryItems(context.Background(), id, "", "", true, browseWalkBatch, offset, access.System())
+		if err != nil {
+			slog.Warn("browse: facet item read failed", "library", id, "error", err)
+			return nil
+		}
+		for _, it := range batch {
+			if it.Status == "deleted" {
+				continue
+			}
+			docs = append(docs, it.Document)
+		}
+		if len(batch) < browseWalkBatch {
+			return docs
+		}
+	}
 }
 
 // facetDeclaration resolves one library's facet declaration: the ordered
