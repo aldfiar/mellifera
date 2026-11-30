@@ -434,7 +434,8 @@ func allSourcesTerminal(idx failureIndex, mod module.Module, extras []module.Met
 // outcomeUnavailable -> no namespace + no ledger. Treating it as terminal-at-settle
 // lets the item reach ready instead of stalling at enriched forever; a later load
 // re-derives it (namespace absent + not in cooldown) without regressing ready (B3
-// forward-compat: reengage(ready)=ready, settle acts only on enriched). A success
+// forward-compat: reengage(ready)=ready, settle acts only on the in-flight set
+// pending|parsed|enriched). A success
 // ("ok") carries a namespace; a transient-exhaustion ("failed") lands in the ledger.
 func attemptedNoWork(doc map[string]any, pluginID string) bool {
 	stages, _ := doc["_stages"].([]map[string]any)

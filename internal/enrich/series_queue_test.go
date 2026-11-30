@@ -482,13 +482,16 @@ func TestSeriesEnrichedViaParser(t *testing.T) {
 // item's own progress never gates it.
 func TestSeriesSettlesIndependently(t *testing.T) {
 	s, reg := queueTestStore(t)
-	seriesID, itemID := twoLevelFixture(t, s, "pending")
+	// For the series (pending): parser succeeds, grabber skips (no video path)
+	// — both terminal. For the episode: it holds `new` (scan-fresh, queue work
+	// never begun) with both sources skipping — settle acts on the in-flight
+	// set only, so the episode can never settle, and a ready series next to a
+	// `new` episode proves the independence.
+	seriesID := putSeriesRow(t, s, "serial", 1, "Show.Name.S01", statusPending, serialDoc("Show.Name.S01"))
+	itemID := putEpisodeRow(t, s, "serial", 1, "Show.Name.S01/Show.Name.S01E01.mkv", statusNew,
+		episodeDoc("Show.Name.S01", "Show.Name.S01/Show.Name.S01E01.mkv"))
 	ctx := context.Background()
 
-	// For the series: parser succeeds, grabber skips (no video path) — both
-	// terminal. For the episode: both sources skip — the episode never enriches
-	// and can never settle, so a ready series next to a pending episode proves
-	// the independence.
 	q := NewQueue(Deps{Store: s, Modules: reg}, fastQueueCfg())
 	q.resolve = serialResolver(map[string]sdk.MetadataSource{
 		"serial-parser": parserFake(), "frame-grabber": grabberFake(),
@@ -504,8 +507,8 @@ func TestSeriesSettlesIndependently(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetItem episode: %v", err)
 	}
-	if it.Status != statusPending {
-		t.Fatalf("episode status = %q, want still pending (series settle must not wait for it)", it.Status)
+	if it.Status != statusNew {
+		t.Fatalf("episode status = %q, want still new (series settle must not wait for it)", it.Status)
 	}
 	doc := decodeDoc(sr.Document)
 	sources, _ := doc["sources"].(map[string]any)

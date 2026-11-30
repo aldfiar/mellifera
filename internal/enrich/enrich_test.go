@@ -304,6 +304,8 @@ func TestNextState(t *testing.T) {
 		// B1 new transitions: async settlement, re-scan stale, rehydrate, and the
 		// * --deleted--> soft-delete applied to the new live states (ready, stale).
 		{statusEnriched, statusReady, evSettled},
+		{statusPending, statusReady, evSettled},
+		{statusParsed, statusReady, evSettled},
 		{statusNew, statusStale, evStale},
 		{statusPending, statusStale, evStale},
 		{statusParsed, statusStale, evStale},
