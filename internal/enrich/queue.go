@@ -802,13 +802,18 @@ func reengage(status string) string {
 	return status
 }
 
-// settle advances an enriched item to ready when none of its queueable sources
-// has pending work left (all done or in-ledger-cooldown). The failure index is
-// re-fetched here (not reused from workItem entry) because driveSources may have
-// just written a terminal ledger row that makes a source terminal — a stale
-// index would leave a fully-drained item stuck at enriched.
+// settle advances an in-flight item (pending|parsed|enriched) to ready when
+// none of its queueable sources has pending work left (all done or
+// in-ledger-cooldown). The failure index is re-fetched here (not reused from
+// workItem entry) because driveSources may have just written a terminal ledger
+// row that makes a source terminal — a stale index would leave a fully-drained
+// item stuck in flight.
 func (q *Queue) settle(ctx context.Context, mod module.Module, extras []module.MetadataSourceBinding, doc map[string]any, itemID string, status string) string {
-	if status != statusEnriched {
+	// Only the in-flight set settles: ready is terminal, failed/stale re-drive
+	// via retry/rehydrate, and new/deleted carry no queue work.
+	switch status {
+	case statusPending, statusParsed, statusEnriched:
+	default:
 		return status
 	}
 	idx, err := q.fetchFailureIndex(ctx)
@@ -818,7 +823,7 @@ func (q *Queue) settle(ctx context.Context, mod module.Module, extras []module.M
 	if !allSourcesTerminal(idx, mod, extras, doc, itemID, now(), q.deps.RequiredSecrets) {
 		return status
 	}
-	return advance(status, evSettled) // enriched -> ready
+	return advance(status, evSettled) // in-flight -> ready
 }
 
 // hardFail is the ctx-cancel path: stamp the _error record and persist status=
