@@ -13,10 +13,10 @@ import (
 	"github.com/mellifera/mellifera/internal/store"
 )
 
-// TestMetadataProjection covers the api half of the convention projection
-// (media-data-convention 1.2) — the About DTO seam. The resolver's group law
+// TestMetadataProjection covers the api half of the convention projection —
+// the About DTO seam. The resolver's group law
 // is pinned in-package at internal/naming (TestMetadataProjection /
-// TestAboutBlockCarrier, browse-scale OQ2); this test pins the seam: both
+// TestAboutBlockCarrier); this test pins the seam: both
 // row DTOs stamp the resolver's block onto the wire verbatim, and the
 // omitempty omits the whole metadata key when nothing resolves.
 func TestMetadataProjection(t *testing.T) {
@@ -43,12 +43,37 @@ func TestMetadataProjection(t *testing.T) {
 		}
 	})
 
-	t.Run("absent_block_omits_the_wire_key", func(t *testing.T) {
+	t.Run("facts_only_namespace_serves_the_wire_facts_member", func(t *testing.T) {
 		n := naming.Namer{Chain: []titleSourceBinding{{ID: "alpha", Enabled: true}}}
 		it := store.Item{
 			ID: "itm_1", ModuleID: "tv", LibraryID: 1, FileID: "f1",
 			RelativePath: "a/f1.mkv", MediaType: "tv",
 			Document: json.RawMessage(`{"sources":{"alpha":{"score":5}}}`), SchemaVersion: 1,
+		}
+		b, err := json.Marshal(toItemDTO(it, "", "", n))
+		if err != nil {
+			t.Fatalf("marshal itemDTO: %v", err)
+		}
+		var wire struct {
+			Metadata map[string]any `json:"metadata"`
+		}
+		if err := json.Unmarshal(b, &wire); err != nil {
+			t.Fatalf("unmarshal wire body: %v", err)
+		}
+		want := map[string]any{
+			"facts": map[string]any{"source": "alpha", "score": float64(5)},
+		}
+		if !reflect.DeepEqual(wire.Metadata, want) {
+			t.Fatalf("wire metadata =\n\t%#v\nwant\n\t%#v (%s)", wire.Metadata, want, b)
+		}
+	})
+
+	t.Run("carrierless_document_omits_the_wire_key", func(t *testing.T) {
+		n := naming.Namer{Chain: []titleSourceBinding{{ID: "alpha", Enabled: true}}}
+		it := store.Item{
+			ID: "itm_1", ModuleID: "tv", LibraryID: 1, FileID: "f1",
+			RelativePath: "a/f1.mkv", MediaType: "tv",
+			Document: json.RawMessage(`{"sources":{"alpha":{}}}`), SchemaVersion: 1,
 		}
 		b, err := json.Marshal(toItemDTO(it, "", "", n))
 		if err != nil {

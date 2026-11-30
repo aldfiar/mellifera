@@ -472,8 +472,9 @@ func mustListLen(t *testing.T, r *Registry) int {
 // scanner binding serial-scanner/default with the "series-directories"
 // structure knob, and the ordered metadata chain serial-parser (priority 1) +
 // frame-grabber (priority 2) + shikimori (priority 3, enrichment D-7) + tmdb
-// (priority 4, SERVER auth — tmdb-enrichment D7), media_type "serial" — while
-// the seeded tv and image configs stay byte-identical. The two Go-consumed
+// (priority 4, SERVER auth), media_type "serial" — the
+// seed declares schema_version 5 (the explicit filter_fields trio is its
+// newest member) — while the seeded tv and image configs stay byte-identical. The two Go-consumed
 // display view inputs (plugin-title-enrichment 1.2) decode into their exported
 // Module fields.
 func TestSerialModuleSeed(t *testing.T) {
@@ -493,8 +494,8 @@ func TestSerialModuleSeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get(serial): %v", err)
 	}
-	if m.ID != "serial" || m.MediaType != "serial" || m.SchemaVersion != 4 {
-		t.Fatalf("Get(serial) = %+v, want id=serial media_type=serial schema_version=4", m)
+	if m.ID != "serial" || m.MediaType != "serial" || m.SchemaVersion != 5 {
+		t.Fatalf("Get(serial) = %+v, want id=serial media_type=serial schema_version=5", m)
 	}
 	if m.Scanner.PluginID != "serial-scanner" || m.Scanner.CapabilityID != "default" {
 		t.Fatalf("scanner binding = %+v, want serial-scanner/default", m.Scanner)
@@ -589,7 +590,7 @@ func TestSerialModuleSeed(t *testing.T) {
 // TestPresentationFields covers the element-pages presentation declarations
 // (box 1.1): every seeded module carries identity_fields and every declared
 // parser binding carries its display_fields order — read back through the
-// Registry accessors. AC-4: the declarations are config data; the core never
+// Registry accessors. The declarations are config data; the core never
 // branches on them.
 func TestPresentationFields(t *testing.T) {
 	r, _ := openRegistry(t)

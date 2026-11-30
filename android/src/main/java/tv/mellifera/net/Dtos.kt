@@ -83,10 +83,18 @@ data class FacetValueDto(val value: String, val count: Int)
 /**
  * One facet key's counted values (facetDTO): only keys at least one
  * document carries are present — a key with no carrier anywhere is absent
- * from the list (honest absence).
+ * from the list (honest absence). [param] is the query name this key's
+ * picks ride on the listings, served verbatim from the server's declared
+ * vocabulary; "" = the key carries no param — the blank-param absence law:
+ * such a facet contributes no chips, because there is no query name a pick
+ * of it could ride.
  */
 @Serializable
-data class FacetDto(val key: String, val values: List<FacetValueDto> = emptyList())
+data class FacetDto(
+    val key: String,
+    val param: String = "",
+    val values: List<FacetValueDto> = emptyList(),
+)
 
 /**
  * GET /libraries/{id}/facets' wire shape (facetsResponse): facets is

@@ -5,6 +5,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/mellifera/mellifera/internal/access"
 	"github.com/mellifera/mellifera/internal/browse"
 	"github.com/mellifera/mellifera/internal/module"
+	"github.com/mellifera/mellifera/internal/naming"
 	"github.com/mellifera/mellifera/internal/store"
 )
 
@@ -29,7 +32,7 @@ func browseFixture(t *testing.T) (*store.Store, *module.Registry, context.Contex
 // browseAriaDoc is the Ария series document: the shikimori namespace wins the
 // walk (the serial module's only modeled title source) with the RU pick, and
 // carries the synopsis facts — description first (the carrier test), genres/
-// kind/status riding along (the D8 whole-winner law).
+// kind/status riding along (the whole-winner law).
 const browseAriaDoc = `{"sources": {"shikimori": {
 	"title": {"russian": "Ария", "romaji": "Aria"},
 	"description": "Пилоты на воде",
@@ -60,8 +63,8 @@ func browsePutSeries(t *testing.T, st *store.Store, ctx context.Context, library
 // TestBrowseCorpusComposesAndSearches drives the boot-build joint over real
 // instances: the composed name is the match tier («Ария» through the fold),
 // the unpicked romaji alternate recalls "aria", the episode composes its
-// element name against the series, photo libraries stay out of the corpus
-// (OQ1), a tombstoned row indexes nowhere, and the facet aggregates count
+// element name against the series, photo libraries stay out of the corpus,
+// a tombstoned row indexes nowhere, and the facet aggregates count
 // exactly what the About resolver resolves.
 func TestBrowseCorpusComposesAndSearches(t *testing.T) {
 	st, _, ctx, w, svc := browseFixture(t)
@@ -79,7 +82,7 @@ func TestBrowseCorpusComposesAndSearches(t *testing.T) {
 		t.Fatalf("PutItem episode: %v", err)
 	}
 	// A photo library: the image module's media type keeps it out of the
-	// corpus (OQ1) — its row still counts in the epoch's corpus leg.
+	// corpus — its row still counts in the epoch's corpus leg.
 	photos, err := st.CreateLibrary(ctx, "image", "/data/photos", "Photos")
 	if err != nil {
 		t.Fatalf("CreateLibrary photos: %v", err)
@@ -111,7 +114,7 @@ func TestBrowseCorpusComposesAndSearches(t *testing.T) {
 	}
 	// Photos are excluded by the corpus — the enriched title matches nothing.
 	if hits := svc.Search("Кадр первый"); len(hits.Items) != 0 || len(hits.Series) != 0 {
-		t.Fatalf("Search(Кадр первый) = %v, want empty (photo library excluded, OQ1)", hits)
+		t.Fatalf("Search(Кадр первый) = %v, want empty (photo library excluded)", hits)
 	}
 	// The live set is exactly the two live media rows — the tombstone and
 	// the photo row absent — the orphan sweep's input.
@@ -145,20 +148,20 @@ func TestBrowseCorpusComposesAndSearches(t *testing.T) {
 	// The facet-filter id sets resolve against the SAME corpus: genre/kind hit
 	// the carrier series only; an unknown value is the empty set (the
 	// unknown-value law); the episode document carries no about.
-	sids, iids, err := w.FacetIDs(ctx, serials, "Action", "", "")
+	sids, iids, err := w.FacetIDs(ctx, serials, map[string]string{"genre": "Action"})
 	if err != nil {
 		t.Fatalf("FacetIDs(Action): %v", err)
 	}
 	if !sids[aria] || len(sids) != 1 || len(iids) != 0 {
 		t.Fatalf("FacetIDs(Action) = %v / %v, want {%q} / {}", sids, iids, aria)
 	}
-	if sids, _, err = w.FacetIDs(ctx, serials, "NoSuch", "", ""); err != nil {
+	if sids, _, err = w.FacetIDs(ctx, serials, map[string]string{"genre": "NoSuch"}); err != nil {
 		t.Fatalf("FacetIDs(NoSuch): %v", err)
 	}
 	if len(sids) != 0 {
 		t.Fatalf("FacetIDs(NoSuch) = %v, want the empty set (200 empty)", sids)
 	}
-	if _, iids, err = w.FacetIDs(ctx, serials, "", "tv", ""); err != nil {
+	if _, iids, err = w.FacetIDs(ctx, serials, map[string]string{"kind": "tv"}); err != nil {
 		t.Fatalf("FacetIDs(kind=tv): %v", err)
 	}
 	if len(iids) != 0 {
@@ -277,7 +280,7 @@ func TestBrowseChangedWalksWatermark(t *testing.T) {
 // TestBrowseJanitorTaskBootWarmAndWake pins the task shape from the
 // composition root's parts: the boot-run warms the never-built service
 // synchronously (search answers before any tick), the interval is the locked
-// 60 s rule constant (OQ4), and the wake channel — the one the scan-complete
+// 60 s rule constant, and the wake channel — the one the scan-complete
 // and gate-flip fan-outs and OnTitleChange poke — runs a reconcile pass at
 // once, so a row added after boot is searchable without waiting out the
 // interval.
@@ -294,7 +297,7 @@ func TestBrowseJanitorTaskBootWarmAndWake(t *testing.T) {
 	// channel as the wake, Reconcile as the body (the never-built reconcile
 	// floors to the boot build).
 	if browseInterval != 60*time.Second {
-		t.Fatalf("browseInterval = %v, want the locked 60 s tick (OQ4)", browseInterval)
+		t.Fatalf("browseInterval = %v, want the locked 60 s tick", browseInterval)
 	}
 	j := newJanitor(janitorTask{
 		name:     "browse",
@@ -335,7 +338,7 @@ func TestBrowseJanitorTaskBootWarmAndWake(t *testing.T) {
 }
 
 // TestBrowseNamerCacheReconverges pins the namer cache's per-pass invariant
-// (the 4.1 clause-6 surface): the boot build caches the library's namer, a
+// (the gate-flip clause): the boot build caches the library's namer, a
 // source-gate flip trips the epoch, and exactly ONE Reconcile — the drift
 // rebuild — must drop the flipped source's facet aggregates whole, resolving
 // through a FRESH namer rather than the stale cached one (without the
@@ -370,7 +373,7 @@ func TestBrowseNamerCacheReconverges(t *testing.T) {
 	if !carries {
 		t.Fatalf("pre-flip facets = %v, want genres Action=1 (the shikimori carrier)", fs)
 	}
-	sids, _, err := w.FacetIDs(ctx, serials, "Action", "", "")
+	sids, _, err := w.FacetIDs(ctx, serials, map[string]string{"genre": "Action"})
 	if err != nil {
 		t.Fatalf("pre-flip FacetIDs(Action): %v", err)
 	}
@@ -395,7 +398,7 @@ func TestBrowseNamerCacheReconverges(t *testing.T) {
 		if fs := svc.Facets(libID); len(fs) != 0 {
 			t.Fatalf("%s: facets = %v, want dropped whole (shikimori gate off)", stage, fs)
 		}
-		sids, _, err := w.FacetIDs(ctx, serials, "Action", "", "")
+		sids, _, err := w.FacetIDs(ctx, serials, map[string]string{"genre": "Action"})
 		if err != nil {
 			t.Fatalf("%s: FacetIDs(Action): %v", stage, err)
 		}
@@ -411,6 +414,124 @@ func TestBrowseNamerCacheReconverges(t *testing.T) {
 	dropped("second pass")
 }
 
+// facetDeclaredConfigJSON is a test module config DECLARING a non-trio
+// filter_fields set (the operator-PUT shape): the
+// declared keys ride their own params, replacing the implicit trio wholesale.
+const facetDeclaredConfigJSON = `{
+  "id": "declared",
+  "schema_version": 1,
+  "media_type": "declared",
+  "identity_fields": ["title"],
+  "filter_fields": [
+    {"key": "cast", "param": "cast"},
+    {"key": "studio", "param": "studio"},
+    {"key": "aired_on", "param": "aired"}
+  ]
+}`
+
+// facetDeclarationFixture opens the real store with a DECLARING module row
+// seeded BEFORE module.Open (the registry caches at open, the store precedent),
+// then builds the composition root's browse wiring over them — the exact
+// closure set main() constructs, over real instances (no mocks).
+func facetDeclarationFixture(t *testing.T) (*store.Store, context.Context, browseWiring) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "declaration.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := st.DB().ExecContext(ctx,
+		"INSERT INTO modules (id, media_type, config_json, schema_version, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		"declared", "declared", facetDeclaredConfigJSON, 1, 1, stamp, stamp,
+	); err != nil {
+		t.Fatalf("seed declared module: %v", err)
+	}
+	reg, err := module.Open(ctx, st)
+	if err != nil {
+		t.Fatalf("module.Open: %v", err)
+	}
+	w := newBrowseWiring(st, reg, newModulePresentationClosure(st, reg, map[string][]string{}))
+	return st, ctx, w
+}
+
+// wantStrings reports whether got carries exactly want, in order — the
+// ordered-declaration assertion helper.
+func wantStrings(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// TestFacetDeclaration pins the per-library declaration resolver over the
+// real registry: a module declaring nothing
+// carries the implicit-trio default with its canonical params, a declared
+// module serves its FilterFields verbatim (keys in declared order, params
+// mapped through), and an unknown module floors empty.
+func TestFacetDeclaration(t *testing.T) {
+	st, ctx, w := facetDeclarationFixture(t)
+
+	// Undeclared module (image carries no filter_fields): the implicit-trio
+	// default, in the trio's served order, with the canonical params.
+	imageLib, err := st.CreateLibrary(ctx, "image", "/data/declaration-img", "Photos")
+	if err != nil {
+		t.Fatalf("CreateLibrary image: %v", err)
+	}
+	keys := w.Deps.FacetKeys(strconv.FormatInt(imageLib, 10))
+	if !wantStrings(keys, implicitFacetKeys) {
+		t.Fatalf("FacetKeys(undeclared) = %v, want the implicit trio %v", keys, implicitFacetKeys)
+	}
+	params := w.FacetParams(imageLib)
+	for p, k := range implicitFacetParams {
+		if params[p] != k {
+			t.Fatalf("FacetParams(undeclared)[%s] = %q, want %q (canonical)", p, params[p], k)
+		}
+	}
+	if len(params) != len(implicitFacetParams) {
+		t.Fatalf("FacetParams(undeclared) = %v, want exactly the trio's params", params)
+	}
+
+	// Declared module: the FilterFields set verbatim — keys in declared
+	// order, each param mapped to its key, no trio remnant.
+	declaredLib, err := st.CreateLibrary(ctx, "declared", "/data/declaration-decl", "Declared")
+	if err != nil {
+		t.Fatalf("CreateLibrary declared: %v", err)
+	}
+	keys = w.Deps.FacetKeys(strconv.FormatInt(declaredLib, 10))
+	if !wantStrings(keys, []string{"cast", "studio", "aired_on"}) {
+		t.Fatalf("FacetKeys(declared) = %v, want [cast studio aired_on] verbatim", keys)
+	}
+	params = w.FacetParams(declaredLib)
+	want := map[string]string{"cast": "cast", "studio": "studio", "aired": "aired_on"}
+	if len(params) != len(want) {
+		t.Fatalf("FacetParams(declared) = %v, want exactly %v", params, want)
+	}
+	for p, k := range want {
+		if params[p] != k {
+			t.Fatalf("FacetParams(declared)[%s] = %q, want %q", p, params[p], k)
+		}
+	}
+
+	// Unknown module: no declaration to serve — both legs floor empty.
+	ghostLib, err := st.CreateLibrary(ctx, "ghost", "/data/declaration-ghost", "Ghost")
+	if err != nil {
+		t.Fatalf("CreateLibrary ghost: %v", err)
+	}
+	if keys := w.Deps.FacetKeys(strconv.FormatInt(ghostLib, 10)); len(keys) != 0 {
+		t.Fatalf("FacetKeys(unknown module) = %v, want empty", keys)
+	}
+	if params := w.FacetParams(ghostLib); len(params) != 0 {
+		t.Fatalf("FacetParams(unknown module) = %v, want empty", params)
+	}
+}
+
 // browseHasID reports whether ids carries id — the hit-list assertion helper.
 func browseHasID(ids []string, id string) bool {
 	for _, got := range ids {
@@ -419,4 +540,127 @@ func browseHasID(ids []string, id string) bool {
 		}
 	}
 	return false
+}
+
+// facetDeclaredDoc is a full-carrier document: one namespace carries the
+// description (the synopsis carrier), the ride-along trio facts, the adult
+// facts, and the cast array — MetadataFor resolves all three groups from it,
+// so the about block AND the standalone facts block both carry the fact keys.
+const facetDeclaredDoc = `{"sources": {"fixture-source": {
+	"title": {"ja": "アリア"},
+	"description": "Пилоты на воде",
+	"genres": ["Action", "Sci-Fi"],
+	"kind": "tv",
+	"status": "Ongoing",
+	"studio": "Metal Aria",
+	"aired_on": "1985",
+	"cast": [{"name": "Ария"}, {"name": "Кипелов"}, "bare string"]
+}}}`
+
+// facetFactsOnlyDoc is a facts-only document: no description anywhere, so no
+// synopsis carrier resolves — the genres floor to the standalone facts block
+// is the deliberate reading this document exists to pin.
+const facetFactsOnlyDoc = `{"sources": {"fixture-source": {
+	"title": {"ja": "アリア"},
+	"genres": ["Drama"],
+	"studio": "Solo Facts",
+	"cast": [{"name": "Кипелов"}]
+}}}`
+
+// facetDeclaredVocab is the declared param→key vocabulary the facetCarries
+// cases resolve through — the operator-PUT shape plus the canonical trio.
+var facetDeclaredVocab = map[string]string{
+	"genre": "genres", "kind": "kind", "status": "status",
+	"cast": "cast", "studio": "studio", "aired_on": "aired_on",
+}
+
+// TestFacetCarriesDeclared pins the matching side's per-key block law
+// over the REAL resolver projection —
+// the exact reads the aggregates count with: the about-trio reads unchanged
+// (the synopsis block wins while one exists, even when facts carry the same
+// keys), genres floor to the standalone facts block only without a synopsis
+// carrier, cast matches any name member, studio/aired_on match the facts
+// scalars verbatim, and the empty filter set is vacuously true.
+func TestFacetCarriesDeclared(t *testing.T) {
+	namer := naming.Namer{Chain: []naming.TitleSourceBinding{{ID: "fixture-source", Enabled: true}}}
+	full := namer.MetadataFor(json.RawMessage(facetDeclaredDoc))
+	if full == nil {
+		t.Fatal("MetadataFor(facetDeclaredDoc) = nil, want about+cast+facts")
+	}
+	factsOnly := namer.MetadataFor(json.RawMessage(facetFactsOnlyDoc))
+	if factsOnly == nil {
+		t.Fatal("MetadataFor(facetFactsOnlyDoc) = nil, want cast+facts")
+	}
+	if _, hasAbout := factsOnly["about"]; hasAbout {
+		t.Fatalf("facts-only doc resolved %v, want no about (no description carrier)", factsOnly)
+	}
+
+	t.Run("empty_filters_vacuously_true", func(t *testing.T) {
+		if !facetCarries(nil, facetDeclaredVocab, nil) {
+			t.Fatal("facetCarries(nil, …, nil) = false, want vacuously true")
+		}
+		if !facetCarries(nil, facetDeclaredVocab, map[string]string{}) {
+			t.Fatal("facetCarries(nil, …, empty) = false, want vacuously true")
+		}
+		if !facetCarries(full, facetDeclaredVocab, map[string]string{}) {
+			t.Fatal("facetCarries(full, …, empty) = false, want vacuously true")
+		}
+	})
+
+	t.Run("about_trio_reads_unchanged", func(t *testing.T) {
+		for _, tc := range []struct{ param, want string }{
+			{"genre", "Action"}, {"genre", "Sci-Fi"}, // multi-value: any member
+			{"kind", "tv"}, {"status", "Ongoing"},
+		} {
+			if !facetCarries(full, facetDeclaredVocab, map[string]string{tc.param: tc.want}) {
+				t.Fatalf("facetCarries(full, …, %s=%s) = false, want the about block's member", tc.param, tc.want)
+			}
+		}
+		// The trio never reads the facts block while an about carrier exists:
+		// the same keys riding facts match nothing.
+		for param, want := range map[string]string{
+			"genre": "Drama", "kind": "Solo Facts", "status": "Metal Aria",
+		} {
+			if facetCarries(full, facetDeclaredVocab, map[string]string{param: want}) {
+				t.Fatalf("facetCarries(full, …, %s=%s) = true, want no match (trio reads about only)", param, want)
+			}
+		}
+	})
+
+	t.Run("genres_floor_to_facts_without_synopsis", func(t *testing.T) {
+		if !facetCarries(factsOnly, facetDeclaredVocab, map[string]string{"genre": "Drama"}) {
+			t.Fatal("facetCarries(factsOnly, …, genre=Drama) = false, want the facts floor")
+		}
+		if facetCarries(factsOnly, facetDeclaredVocab, map[string]string{"genre": "Action"}) {
+			t.Fatal("facetCarries(factsOnly, …, genre=Action) = true, want no match (facts-only genres)")
+		}
+	})
+
+	t.Run("cast_array_member_match", func(t *testing.T) {
+		for _, name := range []string{"Ария", "Кипелов"} {
+			if !facetCarries(full, facetDeclaredVocab, map[string]string{"cast": name}) {
+				t.Fatalf("facetCarries(full, …, cast=%s) = false, want any name member", name)
+			}
+		}
+		if facetCarries(full, facetDeclaredVocab, map[string]string{"cast": "bare string"}) {
+			t.Fatal("facetCarries(full, …, cast=bare string) = true, want no match (non-object member)")
+		}
+		if facetCarries(full, facetDeclaredVocab, map[string]string{"cast": "Нет"}) {
+			t.Fatal("facetCarries(full, …, cast=Нет) = true, want no match")
+		}
+	})
+
+	t.Run("facts_scalar_match", func(t *testing.T) {
+		for param, want := range map[string]string{"studio": "Metal Aria", "aired_on": "1985"} {
+			if !facetCarries(full, facetDeclaredVocab, map[string]string{param: want}) {
+				t.Fatalf("facetCarries(full, …, %s=%s) = false, want the facts scalar", param, want)
+			}
+			if facetCarries(full, facetDeclaredVocab, map[string]string{param: want + "x"}) {
+				t.Fatalf("facetCarries(full, …, %s=%sx) = true, want verbatim equality only", param, want)
+			}
+		}
+		if !facetCarries(factsOnly, facetDeclaredVocab, map[string]string{"studio": "Solo Facts"}) {
+			t.Fatal("facetCarries(factsOnly, …, studio=Solo Facts) = false, want the facts scalar")
+		}
+	})
 }

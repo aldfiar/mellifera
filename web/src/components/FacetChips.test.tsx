@@ -18,40 +18,42 @@ import type {
 } from "@/lib/api";
 import type { ItemDocument } from "@/lib/document";
 
-// browse-scale 5.2 — the FacetChips contract at both levels:
+// The FacetChips contract, served-param-driven, at both levels:
 //   component: served values verbatim, served order untouched, active chip =
-//   the chip-active color change (aria-pressed), `keys` decides which served
-//   facets get wired (an unwired served key is absent, never dead chrome),
-//   nothing renders for absent/loading/failed facets.
-//   wiring (fetch-seam, the Collection.test idiom): the serial grid puts
-//   genre/kind/status on GET /series, the movies grid genre/kind on
-//   GET /items — and NO facet-status ever rides /items (its `status` param
-//   name is pinned to the enrichment-lifecycle filter) — the aggregates are
+//   the chip-active color change (aria-pressed), selection/toggle keyed by
+//   the SERVED param (FacetDTO.param — no client-side key map), a param the
+//   riding endpoint does not accept is absent (exclude), nothing renders for
+//   absent/loading/failed facets.
+//   wiring (fetch-seam, the Collection.test idiom): the serial grid puts the
+//   served params on GET /series, the movies grid everything but status on
+//   GET /items — NO facet-status ever rides /items (its `status` param name
+//   is pinned to the enrichment-lifecycle filter) — the aggregates are
 //   fetched exactly ONCE per view regardless of chip traffic, photo
 //   libraries never mount the lane at all, and a chip pick restarts paging
 //   at offset 0 server-side.
 
 // SERVED_FACETS — the aggregates a metadata-enriched media library serves:
-// all three keys, values in the served order (count desc, value asc).
+// the implicit trio, values in the served order (count desc, value asc),
+// each facet carrying its served query param.
 const SERVED_FACETS: FacetDTO[] = [
   {
     key: "genres",
+    param: "genre",
     values: [
       { value: "Комедия", count: 7 },
       { value: "Драма", count: 3 },
     ],
   },
-  { key: "kind", values: [{ value: "tv", count: 10 }] },
-  { key: "status", values: [{ value: "released", count: 10 }] },
+  { key: "kind", param: "kind", values: [{ value: "tv", count: 10 }] },
+  { key: "status", param: "status", values: [{ value: "released", count: 10 }] },
 ];
 
 describe("FacetChips — component", () => {
-  it("renders served values verbatim with their counts, one group per served key", () => {
+  it("renders served values verbatim with their counts, one group per served param", () => {
     const onToggle = vi.fn();
     render(
       <FacetChips
         facets={SERVED_FACETS}
-        keys={["genres", "kind", "status"]}
         active={{}}
         onToggle={onToggle}
       />,
@@ -65,20 +67,57 @@ describe("FacetChips — component", () => {
     );
     expect(screen.getByRole("button", { name: /^tv/ })).toBeDefined();
     expect(screen.getByRole("button", { name: /released/ })).toBeDefined();
-    // One labelled group per served key, served order preserved.
-    expect(screen.getByRole("group", { name: "Filter by genres" })).toBeDefined();
+    // One labelled group per served param, served order preserved.
+    expect(screen.getByRole("group", { name: "Filter by genre" })).toBeDefined();
     expect(screen.getByRole("group", { name: "Filter by kind" })).toBeDefined();
     expect(screen.getByRole("group", { name: "Filter by status" })).toBeDefined();
   });
 
-  it("renders ONLY the wired keys — an unwired served facet is absent, not dead chrome", () => {
+  it("renders a declared facet as a chip group driven by the served param alone", () => {
     const onToggle = vi.fn();
-    // The movies grid's wiring: genre/kind only — the served status facet
-    // must not render (/items carries no facet-status param).
+    // A declared studio facet the hardcoded trio never knew: the served
+    // param is the whole contract — the group labels, the active check and
+    // the toggle all key by it with zero lane changes.
+    const studio: FacetDTO = {
+      key: "studio",
+      param: "studio",
+      values: [{ value: "Studio Ghibli", count: 4 }],
+    };
+    const { rerender } = render(
+      <FacetChips
+        facets={[studio]}
+        active={{}}
+        onToggle={onToggle}
+      />,
+    );
+    expect(screen.getByRole("group", { name: "Filter by studio" })).toBeDefined();
+    const chip = screen.getByRole("button", { name: /Studio Ghibli/ });
+    expect(chip.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(chip);
+    expect(onToggle).toHaveBeenCalledWith("studio", "Studio Ghibli");
+
+    // The active state reads the same served param.
+    rerender(
+      <FacetChips
+        facets={[studio]}
+        active={{ studio: "Studio Ghibli" }}
+        onToggle={onToggle}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: /Studio Ghibli/ }).className,
+    ).toContain("chip-active");
+  });
+
+  it("renders ONLY non-excluded params — an endpoint-excluded facet is absent, not dead chrome", () => {
+    const onToggle = vi.fn();
+    // The movies grid's wiring: /items carries no facet-status param (its
+    // `status` name is pinned to the enrichment-lifecycle filter), so the
+    // served status facet must not render there.
     render(
       <FacetChips
         facets={SERVED_FACETS}
-        keys={["genres", "kind"]}
+        exclude={["status"]}
         active={{}}
         onToggle={onToggle}
       />,
@@ -90,12 +129,11 @@ describe("FacetChips — component", () => {
     expect(screen.queryByRole("group", { name: "Filter by status" })).toBeNull();
   });
 
-  it("marks the active chip with chip-active + aria-pressed and reports every toggle to onToggle", () => {
+  it("marks the active chip with chip-active + aria-pressed and reports every toggle to onToggle by param", () => {
     const onToggle = vi.fn();
     const { rerender } = render(
       <FacetChips
         facets={SERVED_FACETS}
-        keys={["genres", "kind", "status"]}
         active={{ genre: "Драма" }}
         onToggle={onToggle}
       />,
@@ -110,7 +148,8 @@ describe("FacetChips — component", () => {
     expect(idleChip.getAttribute("aria-pressed")).toBe("false");
 
     // Clicking an idle chip picks it; clicking the active one is reported
-    // too (the caller owns the toggle-off law).
+    // too (the caller owns the toggle-off law). Toggles carry the SERVED
+    // param.
     fireEvent.click(idleChip);
     fireEvent.click(activeChip);
     expect(onToggle.mock.calls).toEqual([
@@ -122,7 +161,6 @@ describe("FacetChips — component", () => {
     rerender(
       <FacetChips
         facets={SERVED_FACETS}
-        keys={["genres", "kind", "status"]}
         active={{ genre: "Комедия" }}
         onToggle={onToggle}
       />,
@@ -135,12 +173,11 @@ describe("FacetChips — component", () => {
     );
   });
 
-  it("renders NOTHING for absent, loading or facetless reads — additive chrome, never a blocker", () => {
+  it("renders NOTHING for absent, loading, facetless or blank-param reads — additive chrome, never a blocker", () => {
     const onToggle = vi.fn();
     const { rerender } = render(
       <FacetChips
         facets={undefined}
-        keys={["genres", "kind", "status"]}
         active={{}}
         onToggle={onToggle}
       />,
@@ -150,7 +187,17 @@ describe("FacetChips — component", () => {
     rerender(
       <FacetChips
         facets={[]}
-        keys={["genres", "kind", "status"]}
+        active={{}}
+        onToggle={onToggle}
+      />,
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+
+    // A facet carrying values but NO param contributes no chips — nothing
+    // for its filter to ride on the listing query.
+    rerender(
+      <FacetChips
+        facets={[{ key: "kind", param: "", values: [{ value: "tv", count: 10 }] }]}
         active={{}}
         onToggle={onToggle}
       />,
@@ -241,7 +288,7 @@ function renderBody(node: ReactNode): void {
   );
 }
 
-describe("FacetChips — serial grid wiring (genre/kind/status → /series)", () => {
+describe("FacetChips — serial grid wiring (served params → /series)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
@@ -259,7 +306,7 @@ describe("FacetChips — serial grid wiring (genre/kind/status → /series)", ()
         Promise.resolve(
           jsonResponse(200, {
             items:
-              // Unfiltered → two rows; a kind/status-only filter → one.
+              // Unfiltered → two rows; a genre/status-only filter → one.
               url.includes("genre=")
                 ? []
                 : [
@@ -293,7 +340,7 @@ describe("FacetChips — serial grid wiring (genre/kind/status → /series)", ()
     fireEvent.click(screen.getByRole("button", { name: /Драма/ }));
     expect(await screen.findByRole("link", { name: /Show One/ })).toBeDefined();
 
-    // Status chip → ?status= on /series (the serial grid wires all three).
+    // Status chip → ?status= on /series (no endpoint exclusion here).
     fireEvent.click(screen.getByRole("button", { name: /released/ }));
     await waitFor(() => {
       const latest = lastSeriesUrl(calls);
@@ -321,7 +368,7 @@ function lastSeriesUrl(list: string[]): string {
   return found[found.length - 1] ?? "";
 }
 
-describe("FacetChips — movies grid wiring (genre/kind only → /items)", () => {
+describe("FacetChips — movies grid wiring (excluded status → /items)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
@@ -329,7 +376,7 @@ describe("FacetChips — movies grid wiring (genre/kind only → /items)", () =>
     vi.restoreAllMocks();
   });
 
-  it("wires genre/kind into the /items query, never a facet-status param; a pick resets paging to offset 0; facets fetched once", async () => {
+  it("wires the served params into the /items query, never a facet-status param; a pick resets paging to offset 0; facets fetched once", async () => {
     const page = (): { items: ItemDTO[] } => ({
       items: Array.from({ length: 50 }, (_, i) =>
         tvItem(`itm_1_${String(i)}`, `Film ${String(i)}`),
@@ -352,7 +399,7 @@ describe("FacetChips — movies grid wiring (genre/kind only → /items)", () =>
 
 
     await screen.findByRole("link", { name: "Film 0" });
-    // The status facet is SERVED but NOT WIRED here — /items carries no
+    // The status facet is SERVED but EXCLUDED here — /items carries no
     // facet-status param (its `status` name is pinned to the enrichment-
     // lifecycle filter), so no status chip exists at all.
     expect(screen.queryByRole("button", { name: /released/ })).toBeNull();

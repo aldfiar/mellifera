@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ import (
 	"github.com/mellifera/mellifera/internal/store"
 )
 
-// The browse-scale 3.2 duty: the facets route (serving order verbatim,
+// The facets route under test (serving order verbatim,
 // honest empty, the visibility conjunct — an invisible library serves
 // nothing) and the additive facet filters on the collection listings
 // (id-set resolution + in-Go intersection, composition with
@@ -26,10 +27,10 @@ import (
 // the Deps closures exactly as cmd wires them.
 
 // facetRecorder is the Deps.FacetIDs stub: it records every invocation's
-// filter triple ("genre|kind|status") and serves the id sets its tables
-// carry for that record — a missing record is the unknown-value law (empty
-// sets, never an error), exactly what the cmd-side resolution yields for a
-// value no document carries.
+// filter set (the canonical k=v join, params ascending) and serves the id
+// sets its tables carry for that record — a missing record is the
+// unknown-value law (empty sets, never an error), exactly what the cmd-side
+// resolution yields for a value no document carries.
 type facetRecorder struct {
 	calls  []string
 	series map[string]map[string]bool
@@ -37,8 +38,23 @@ type facetRecorder struct {
 	err    error // when set, every resolution fails (the 500 path)
 }
 
-func (fr *facetRecorder) resolve(_ context.Context, _ int64, genre, kind, status string) (map[string]bool, map[string]bool, error) {
-	key := genre + "|" + kind + "|" + status
+// facetCallKey renders one parsed filter set canonically: k=v pairs joined
+// by &, params ascending — the deterministic record key.
+func facetCallKey(filters map[string]string) string {
+	params := make([]string, 0, len(filters))
+	for p := range filters {
+		params = append(params, p)
+	}
+	sort.Strings(params)
+	parts := make([]string, 0, len(params))
+	for _, p := range params {
+		parts = append(parts, p+"="+filters[p])
+	}
+	return strings.Join(parts, "&")
+}
+
+func (fr *facetRecorder) resolve(_ context.Context, _ int64, filters map[string]string) (map[string]bool, map[string]bool, error) {
+	key := facetCallKey(filters)
 	fr.calls = append(fr.calls, key)
 	if fr.err != nil {
 		return nil, nil, fr.err
@@ -46,7 +62,7 @@ func (fr *facetRecorder) resolve(_ context.Context, _ int64, genre, kind, status
 	return fr.series[key], fr.items[key], nil
 }
 
-// lastCall is the one filter triple the most recent listing request resolved.
+// lastCall is the one filter set the most recent listing request resolved.
 func (fr *facetRecorder) lastCall(t *testing.T) string {
 	t.Helper()
 	if len(fr.calls) == 0 {
@@ -55,9 +71,13 @@ func (fr *facetRecorder) lastCall(t *testing.T) string {
 	return fr.calls[len(fr.calls)-1]
 }
 
+// facetTrioVocab is the implicit trio's canonical vocabulary — the
+// undeclared-library wire the listings filtered by before declarations.
+var facetTrioVocab = map[string]string{"genre": "genres", "kind": "kind", "status": "status"}
+
 // newFacetsAPI builds the router over a fresh serial library with the facet
 // closures injected (nil = the not-wired floor), the newRecsAPI posture.
-func newFacetsAPI(t *testing.T, lf func(int64) ([]string, [][]string, [][]int), fid func(context.Context, int64, string, string, string) (map[string]bool, map[string]bool, error)) (http.Handler, *store.Store, int64) {
+func newFacetsAPI(t *testing.T, lf func(int64) ([]string, []string, [][]string, [][]int), vocab func(int64) map[string]string, fid func(context.Context, int64, map[string]string) (map[string]bool, map[string]bool, error)) (http.Handler, *store.Store, int64) {
 	t.Helper()
 	st := openAPIStore(t)
 	h := New(Deps{
@@ -67,6 +87,7 @@ func newFacetsAPI(t *testing.T, lf func(int64) ([]string, [][]string, [][]int), 
 			return ModulePresentation{SourceChain: []titleSourceBinding{{ID: recsMetaNS, Enabled: true}}}, nil
 		},
 		LibraryFacets: lf,
+		FacetParams:   vocab,
 		FacetIDs:      fid,
 	})
 	libID, err := st.CreateLibrary(context.Background(), "serial", "/media/facets", "Facets")
@@ -100,18 +121,19 @@ func facetSeedItem(t *testing.T, st *store.Store, libraryID int64, id, relPath, 
 // caller's visible set serves 404 like every other denied library-scoped
 // view (no counts, no keys, no existence leak).
 func TestFacetsRoute(t *testing.T) {
-	serve := func(keys []string, values [][]string, counts [][]int) (http.Handler, *store.Store, int64) {
+	serve := func(keys, params []string, values [][]string, counts [][]int) (http.Handler, *store.Store, int64) {
 		return newFacetsAPI(t,
-			func(int64) ([]string, [][]string, [][]int) { return keys, values, counts },
-			nil,
+			func(int64) ([]string, []string, [][]string, [][]int) { return keys, params, values, counts },
+			nil, nil,
 		)
 	}
 
 	t.Run("serves_index_order_verbatim", func(t *testing.T) {
 		h, _, lib := serve(
-			[]string{"genres", "kind"},
-			[][]string{{"Drama", "Adventure"}, {"movie"}},
-			[][]int{{3, 1}, {4}},
+			[]string{"genres", "kind", "status"},
+			[]string{"genre", "kind", "status"},
+			[][]string{{"Drama", "Adventure"}, {"movie"}, {"Ongoing"}},
+			[][]int{{3, 1}, {4}, {2}},
 		)
 		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(lib)+"/facets", "", adminToken)
 		defer resp.Body.Close()
@@ -122,11 +144,18 @@ func TestFacetsRoute(t *testing.T) {
 		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 			t.Fatalf("decode facetsResponse: %v", err)
 		}
-		if len(got.Facets) != 2 {
-			t.Fatalf("served %d facets, want 2", len(got.Facets))
+		if len(got.Facets) != 3 {
+			t.Fatalf("served %d facets, want 3", len(got.Facets))
 		}
-		if got.Facets[0].Key != "genres" || got.Facets[1].Key != "kind" {
-			t.Fatalf("served keys %q/%q, want genres/kind in index order", got.Facets[0].Key, got.Facets[1].Key)
+		if got.Facets[0].Key != "genres" || got.Facets[1].Key != "kind" || got.Facets[2].Key != "status" {
+			t.Fatalf("served keys %v, want genres/kind/status in index order", got.Facets)
+		}
+		// The implicit trio serves its canonical params: the wire names the
+		// SPA and TV always rendered.
+		for i, wantParam := range []string{"genre", "kind", "status"} {
+			if got.Facets[i].Param != wantParam {
+				t.Fatalf("facet %s param = %q, want %q", got.Facets[i].Key, got.Facets[i].Param, wantParam)
+			}
 		}
 		want := []facetValueDTO{{"Drama", 3}, {"Adventure", 1}}
 		for i, wv := range want {
@@ -139,8 +168,59 @@ func TestFacetsRoute(t *testing.T) {
 		}
 	})
 
+	t.Run("declared_params_served_verbatim", func(t *testing.T) {
+		// A stubbed declared set (the operator-PUT shape): each served key's
+		// param rides the wire verbatim — cast and studio, not a translated
+		// or re-cased name.
+		h, _, lib := serve(
+			[]string{"cast", "studio"},
+			[]string{"cast", "studio"},
+			[][]string{{"Ария", "Кипелов"}, {"Metal Aria"}},
+			[][]int{{2, 1}, {1}},
+		)
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(lib)+"/facets", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		var got facetsResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatalf("decode facetsResponse: %v", err)
+		}
+		if len(got.Facets) != 2 || got.Facets[0].Key != "cast" || got.Facets[1].Key != "studio" {
+			t.Fatalf("served facets = %v, want cast/studio", got.Facets)
+		}
+		for i, wantParam := range []string{"cast", "studio"} {
+			if got.Facets[i].Param != wantParam {
+				t.Fatalf("facet %s param = %q, want the declared %q verbatim", got.Facets[i].Key, got.Facets[i].Param, wantParam)
+			}
+		}
+		if got.Facets[0].Values[0] != (facetValueDTO{"Ария", 2}) {
+			t.Fatalf("cast values %v, want [{Ария 2}]", got.Facets[0].Values)
+		}
+	})
+
+	t.Run("undeclared_key_serves_empty_param", func(t *testing.T) {
+		// A served key outside the library's current declaration (a stale
+		// aggregate between a declaration PUT and the rebuild) carries no
+		// param — honest absence on the wire, not an invented name.
+		h, _, lib := serve([]string{"genres"}, []string{""}, [][]string{{"Drama"}}, [][]int{{1}})
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(lib)+"/facets", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		var got facetsResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatalf("decode facetsResponse: %v", err)
+		}
+		if len(got.Facets) != 1 || got.Facets[0].Key != "genres" || got.Facets[0].Param != "" {
+			t.Fatalf("served facets = %v, want genres with an empty param", got.Facets)
+		}
+	})
+
 	t.Run("no_aggregates_serve_empty_list_not_null", func(t *testing.T) {
-		h, _, lib := serve(nil, nil, nil)
+		h, _, lib := serve(nil, nil, nil, nil)
 		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(lib)+"/facets", "", adminToken)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
@@ -156,7 +236,7 @@ func TestFacetsRoute(t *testing.T) {
 	})
 
 	t.Run("unknown_library_is_404", func(t *testing.T) {
-		h, _, _ := serve(nil, nil, nil)
+		h, _, _ := serve(nil, nil, nil, nil)
 		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/999/facets", "", adminToken)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusNotFound {
@@ -165,7 +245,7 @@ func TestFacetsRoute(t *testing.T) {
 	})
 
 	t.Run("non_integer_id_is_400", func(t *testing.T) {
-		h, _, _ := serve(nil, nil, nil)
+		h, _, _ := serve(nil, nil, nil, nil)
 		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/abc/facets", "", adminToken)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusBadRequest {
@@ -176,6 +256,7 @@ func TestFacetsRoute(t *testing.T) {
 	t.Run("invisible_library_serves_nothing", func(t *testing.T) {
 		_, st, lib1 := serve(
 			[]string{"genres"},
+			[]string{"genre"},
 			[][]string{{"Drama"}},
 			[][]int{{3}},
 		)
@@ -189,8 +270,8 @@ func TestFacetsRoute(t *testing.T) {
 			h := &app{deps: Deps{
 				AdminToken: adminToken,
 				Store:      st,
-				LibraryFacets: func(int64) ([]string, [][]string, [][]int) {
-					return []string{"genres"}, [][]string{{"Drama"}}, [][]int{{3}}
+				LibraryFacets: func(int64) ([]string, []string, [][]string, [][]int) {
+					return []string{"genres"}, []string{"genre"}, [][]string{{"Drama"}}, [][]int{{3}}
 				},
 			}}
 			r := chi.NewRouter()
@@ -212,7 +293,7 @@ func TestFacetsRoute(t *testing.T) {
 	})
 
 	t.Run("nil_closure_is_503", func(t *testing.T) {
-		h, _, lib := newFacetsAPI(t, nil, nil)
+		h, _, lib := newFacetsAPI(t, nil, nil, nil)
 		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(lib)+"/facets", "", adminToken)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusServiceUnavailable {
@@ -233,7 +314,7 @@ func TestFacetFilterParams(t *testing.T) {
 		series: map[string]map[string]bool{},
 		items:  map[string]map[string]bool{},
 	}
-	h, st, lib := newFacetsAPI(t, nil, rec.resolve)
+	h, st, lib := newFacetsAPI(t, nil, func(int64) map[string]string { return facetTrioVocab }, rec.resolve)
 
 	// Three series, alphabetical paths: a/b carry the Adventure genre, c
 	// carries nothing.
@@ -247,13 +328,13 @@ func TestFacetFilterParams(t *testing.T) {
 	itm3 := facetSeedItem(t, st, lib, "itm_3", "c-plain.mkv", "", map[string]any{"parsed": map[string]any{"dir_name_raw": "CPlain"}})
 
 	// The resolved id sets (what the cmd-side facet corpus would resolve).
-	rec.series["Adventure||"] = map[string]bool{serA.ID: true, serB.ID: true}
-	rec.series["Adventure|movie|Ended"] = map[string]bool{serA.ID: true}
-	rec.items["Adventure||"] = map[string]bool{itm1.ID: true, itm2.ID: true}
+	rec.series["genre=Adventure"] = map[string]bool{serA.ID: true, serB.ID: true}
+	rec.series["genre=Adventure&kind=movie&status=Ended"] = map[string]bool{serA.ID: true}
+	rec.items["genre=Adventure"] = map[string]bool{itm1.ID: true, itm2.ID: true}
 	// The filter-then-window discriminator: the set EXCLUDES the first path
 	// row, so page one of the filtered path order starts at itm_2 (a
 	// window-then-filter read would serve itm_1's page as empty).
-	rec.items["Exclusive||"] = map[string]bool{itm2.ID: true, itm3.ID: true}
+	rec.items["genre=Exclusive"] = map[string]bool{itm2.ID: true, itm3.ID: true}
 
 	t.Run("genre_narrows_series", func(t *testing.T) {
 		resp := doRequest(t, h, http.MethodGet, "/api/v1/series?library="+itoa64(lib)+"&genre=Adventure", "", adminToken)
@@ -289,8 +370,8 @@ func TestFacetFilterParams(t *testing.T) {
 		}
 		rows := decodeSeriesList(t, resp)
 		wantIDs(t, servedIDs(rows, func(d seriesDTO) string { return d.ID }), serA.ID)
-		if got := rec.lastCall(t); got != "Adventure|movie|Ended" {
-			t.Fatalf("FacetIDs resolved %q, want %q", got, "Adventure|movie|Ended")
+		if got := rec.lastCall(t); got != "genre=Adventure&kind=movie&status=Ended" {
+			t.Fatalf("FacetIDs resolved %q, want %q", got, "genre=Adventure&kind=movie&status=Ended")
 		}
 	})
 
@@ -315,8 +396,8 @@ func TestFacetFilterParams(t *testing.T) {
 		wantIDs(t, servedIDs(lr.Items, func(d itemDTO) string { return d.ID }), itm1.ID, itm2.ID)
 		// The item listing passes NO facet status: the /items `status` name
 		// is pinned to the lifecycle filter.
-		if got := rec.lastCall(t); got != "Adventure||" {
-			t.Fatalf("FacetIDs resolved %q, want %q (no facet status on /items)", got, "Adventure||")
+		if got := rec.lastCall(t); got != "genre=Adventure" {
+			t.Fatalf("FacetIDs resolved %q, want %q (no facet status on /items)", got, "genre=Adventure")
 		}
 	})
 
@@ -330,8 +411,104 @@ func TestFacetFilterParams(t *testing.T) {
 		// The lifecycle filter (status=ready) AND the facet conjunct apply
 		// together: only the ready episode survives.
 		wantIDs(t, servedIDs(lr.Items, func(d itemDTO) string { return d.ID }), itm1.ID)
-		if got := rec.lastCall(t); got != "Adventure||" {
-			t.Fatalf("FacetIDs resolved %q, want %q", got, "Adventure||")
+		if got := rec.lastCall(t); got != "genre=Adventure" {
+			t.Fatalf("FacetIDs resolved %q, want %q", got, "genre=Adventure")
+		}
+	})
+
+	t.Run("items_drops_facet_status_even_when_declared", func(t *testing.T) {
+		// The endpoint pin survives the vocabulary form: even with `status` a
+		// DECLARED facet param, /items
+		// reads it only as the lifecycle filter — a lone facet-status drops
+		// the parsed set to empty (no FacetIDs call) and a composed one
+		// resolves without it.
+		before := len(rec.calls)
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/items?library="+itoa64(lib)+"&status=Ended", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		if len(rec.calls) != before {
+			t.Fatalf("FacetIDs invoked %d extra times, want none (facet-status alone drops the parsed set)", len(rec.calls)-before)
+		}
+		resp2 := doRequest(t, h, http.MethodGet, "/api/v1/items?library="+itoa64(lib)+"&genre=Adventure&status=Ended", "", adminToken)
+		defer resp2.Body.Close()
+		if resp2.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp2.StatusCode)
+		}
+		if got := rec.lastCall(t); got != "genre=Adventure" {
+			t.Fatalf("FacetIDs resolved %q, want %q (facet-status dropped on /items)", got, "genre=Adventure")
+		}
+	})
+
+	t.Run("declared_params_narrow_and_compose_conjunctively", func(t *testing.T) {
+		// The operator-PUT shape: the library's
+		// declared vocabulary drives the parsed set — a declared param narrows
+		// the listing, two compose conjunctively with the library scope and
+		// sort, an unknown value is 200 empty, and an undeclared param stays
+		// ignored (its existing meaning untouched).
+		drec := &facetRecorder{
+			series: map[string]map[string]bool{},
+			items:  map[string]map[string]bool{},
+		}
+		dh, dst, dlib := newFacetsAPI(t, nil, func(int64) map[string]string {
+			return map[string]string{"cast": "cast", "studio": "studio"}
+		}, drec.resolve)
+		dA := seedRecsSeries(t, dst, dlib, "d-aria", recsSeriesDoc("DAria"))
+		dB := seedRecsSeries(t, dst, dlib, "e-kipelov", recsSeriesDoc("EKipelov"))
+		drec.series["cast=Ария"] = map[string]bool{dA.ID: true, dB.ID: true}
+		drec.series["cast=Ария&studio=Metal"] = map[string]bool{dA.ID: true}
+
+		// A declared param narrows the listing.
+		resp := doRequest(t, dh, http.MethodGet, "/api/v1/series?library="+itoa64(dlib)+"&cast=Ария", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		rows := decodeSeriesList(t, resp)
+		wantIDs(t, servedIDs(rows, func(d seriesDTO) string { return d.ID }), dA.ID, dB.ID)
+		if got := drec.lastCall(t); got != "cast=Ария" {
+			t.Fatalf("FacetIDs resolved %q, want %q", got, "cast=Ария")
+		}
+
+		// Two declared params compose conjunctively with library and sort.
+		resp2 := doRequest(t, dh, http.MethodGet, "/api/v1/series?library="+itoa64(dlib)+"&cast=Ария&studio=Metal&sort=path", "", adminToken)
+		defer resp2.Body.Close()
+		if resp2.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp2.StatusCode)
+		}
+		rows = decodeSeriesList(t, resp2)
+		wantIDs(t, servedIDs(rows, func(d seriesDTO) string { return d.ID }), dA.ID)
+		if got := drec.lastCall(t); got != "cast=Ария&studio=Metal" {
+			t.Fatalf("FacetIDs resolved %q, want %q", got, "cast=Ария&studio=Metal")
+		}
+		for _, d := range rows {
+			if d.RecScore != 0 {
+				t.Fatalf("sort=path computed scores (%v on %s)", d.RecScore, d.ID)
+			}
+		}
+
+		// An unknown value under a declared param is 200 empty.
+		resp3 := doRequest(t, dh, http.MethodGet, "/api/v1/series?library="+itoa64(dlib)+"&cast=Никто", "", adminToken)
+		defer resp3.Body.Close()
+		if resp3.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp3.StatusCode)
+		}
+		if rows := decodeSeriesList(t, resp3); len(rows) != 0 {
+			t.Fatalf("served %d rows, want the empty list", len(rows))
+		}
+
+		// An undeclared param keeps its existing meaning — ignored by the
+		// facet parse, the declared conjunct still applies.
+		resp4 := doRequest(t, dh, http.MethodGet, "/api/v1/series?library="+itoa64(dlib)+"&cast=Ария&bogus=1", "", adminToken)
+		defer resp4.Body.Close()
+		if resp4.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp4.StatusCode)
+		}
+		rows = decodeSeriesList(t, resp4)
+		wantIDs(t, servedIDs(rows, func(d seriesDTO) string { return d.ID }), dA.ID, dB.ID)
+		if got := drec.lastCall(t); got != "cast=Ария" {
+			t.Fatalf("FacetIDs resolved %q, want %q (undeclared param ignored)", got, "cast=Ария")
 		}
 	})
 
@@ -382,7 +559,7 @@ func TestFacetFilterParams(t *testing.T) {
 	})
 
 	t.Run("filters_with_nil_closure_are_503_unfiltered_serve", func(t *testing.T) {
-		bare, _, bareLib := newFacetsAPI(t, nil, nil)
+		bare, _, bareLib := newFacetsAPI(t, nil, func(int64) map[string]string { return facetTrioVocab }, nil)
 		// A filter with the resolution floor unwired is a 503 — a silently
 		// ignored filter would serve a row set the client cannot reason
 		// about (the parseSort strict-parse posture).
@@ -411,7 +588,7 @@ func TestFacetFilterParams(t *testing.T) {
 
 	t.Run("closure_error_is_500", func(t *testing.T) {
 		failing := &facetRecorder{err: context.DeadlineExceeded}
-		fh, _, flib := newFacetsAPI(t, nil, failing.resolve)
+		fh, _, flib := newFacetsAPI(t, nil, func(int64) map[string]string { return facetTrioVocab }, failing.resolve)
 		resp := doRequest(t, fh, http.MethodGet, "/api/v1/series?library="+itoa64(flib)+"&genre=Adventure", "", adminToken)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusInternalServerError {
