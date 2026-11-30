@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -327,6 +328,195 @@ func TestSeekPolicy(t *testing.T) {
 				t.Fatalf("resolveSeek = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestResolveGrabTimeout pins the deadline law: absent or non-positive probe
+// duration keeps the base EXACTLY; otherwise the base grows by
+// grabTimeoutPerMinute per whole elapsed probe minute (fractional minutes
+// truncated) and the growth is clamped at grabTimeoutMax. Pure — always runs.
+func TestResolveGrabTimeout(t *testing.T) {
+	cases := []struct {
+		name  string
+		base  time.Duration
+		query map[string]any
+		want  time.Duration
+	}{
+		{
+			name:  "no probe keeps the base exactly",
+			base:  grabTimeout,
+			query: map[string]any{"seek_seconds": 10.0},
+			want:  grabTimeout,
+		},
+		{
+			name:  "zero probe keeps the base exactly",
+			base:  grabTimeout,
+			query: map[string]any{"probe_duration_seconds": 0.0},
+			want:  grabTimeout,
+		},
+		{
+			name:  "negative probe keeps the base exactly",
+			base:  grabTimeout,
+			query: map[string]any{"probe_duration_seconds": -30.0},
+			want:  grabTimeout,
+		},
+		{
+			name:  "one exact probe minute adds one increment",
+			base:  grabTimeout,
+			query: map[string]any{"probe_duration_seconds": 60.0},
+			want:  grabTimeout + grabTimeoutPerMinute,
+		},
+		{
+			name:  "fractional minute truncates (90s is one whole minute)",
+			base:  grabTimeout,
+			query: map[string]any{"probe_duration_seconds": 90.0},
+			want:  grabTimeout + grabTimeoutPerMinute,
+		},
+		{
+			name:  "ten-minute probe adds ten increments, below the clamp",
+			base:  grabTimeout,
+			query: map[string]any{"probe_duration_seconds": 600.0},
+			want:  grabTimeout + 10*grabTimeoutPerMinute,
+		},
+		{
+			name:  "clamp boundary lands exactly on the max without exceeding it",
+			base:  grabTimeout,
+			query: map[string]any{"probe_duration_seconds": 1620.0}, // 27 min: 30s + 270s = 5m
+			want:  grabTimeoutMax,
+		},
+		{
+			name:  "multi-hour probe clamps at the max",
+			base:  grabTimeout,
+			query: map[string]any{"probe_duration_seconds": 7200.0},
+			want:  grabTimeoutMax,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, err := structpb.NewStruct(tc.query)
+			if err != nil {
+				t.Fatalf("query struct: %v", err)
+			}
+			if got := resolveGrabTimeout(tc.base, st.GetFields()); got != tc.want {
+				t.Fatalf("resolveGrabTimeout = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	// The shipped base derives the shipped constants — the wiring identity.
+	if got := resolveGrabTimeout(grabTimeout, nil); got != grabTimeout {
+		t.Fatalf("nil query = %v, want exactly the base", got)
+	}
+}
+
+// TestGrabDeadlineScales pins the behavioral half: the probe-derived deadline
+// rescues a grab that the fixed base would kill. The mock ffmpeg sleeps past a
+// shrunken instance base (200ms) under a 10-minute probe — the derived
+// deadline (base + 100s) covers the sleep, so the grab succeeds; on the
+// unfixed code the 200ms field value is the ONLY deadline and the grab times
+// out. Deterministic, no ffmpeg-on-PATH dependency, no skip.
+func TestGrabDeadlineScales(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "mock-ffmpeg.sh")
+	body := `#!/bin/sh
+for out in "$@"; do :; done
+sleep 0.6
+printf '\377\330\377\340' > "$out"
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write mock ffmpeg: %v", err)
+	}
+
+	g := &grabberImpl{
+		ffmpegPath: script, dataDir: dir,
+		seek: defaultSeek, grabTimeout: 200 * time.Millisecond,
+	}
+	res, err := g.Convert(context.Background(), &metadatav1.ConvertRequest{
+		Query: episodeQuery(t, "/libs/root/Show/Show.S01E01.mkv", "Show", "Show/Show.S01E01.mkv", 600),
+	})
+	if err != nil {
+		t.Fatalf("Convert: %v", err)
+	}
+	if len(res.GetWarnings()) > 0 {
+		t.Fatalf("grab timed out under the scaled deadline; want the probe to widen it: %v", res.GetWarnings())
+	}
+	out := res.GetMetadata().AsMap()["thumbnail_path"].(string)
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("read thumb: %v", err)
+	}
+	if len(data) < 2 || data[0] != 0xFF || data[1] != 0xD8 {
+		t.Fatalf("thumb is not a JPEG (magic bytes): %d bytes", len(data))
+	}
+}
+
+// TestConcurrentConvertsSerialize pins the process-wide grab serialization:
+// two concurrent Converts sharing a thumbs directory must never overlap their
+// ffmpeg runs. The mock ffmpeg is a generated sh script (its LAST argument is
+// the out path) that holds an exclusive noclobber
+// create-lock in the shared thumbs directory for the length of its run and
+// records an overlap when a second run finds the lock held — overlapping runs
+// (the unfixed behavior) fail this test; serialized runs both write their JPEG
+// and the overlap log never appears. No ffmpeg-on-PATH dependency, no skip.
+func TestConcurrentConvertsSerialize(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "mock-ffmpeg.sh")
+	body := `#!/bin/sh
+for out in "$@"; do :; done
+thumbs=$(dirname "$out")
+lock="$thumbs/.grab-lock"
+if ! (set -o noclobber; : > "$lock") 2>/dev/null; then
+    echo overlap >> "$thumbs/overlap.log"
+fi
+sleep 0.3
+rm -f "$lock"
+printf '\377\330\377\340' > "$out"
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write mock ffmpeg: %v", err)
+	}
+
+	g := &grabberImpl{
+		ffmpegPath: script, dataDir: dir,
+		seek: defaultSeek, grabTimeout: grabTimeout,
+	}
+	thumbs := filepath.Join(dir, "thumbs", sha16("Show"))
+
+	const runs = 2
+	paths := make([]string, runs)
+	results := make(chan error, runs)
+	for i := 0; i < runs; i++ {
+		rel := fmt.Sprintf("Show/Show.S01E%02d.mkv", i)
+		query := episodeQuery(t, "/libs/root/"+rel, "Show", rel, 0)
+		go func(k int) {
+			res, err := g.Convert(context.Background(), &metadatav1.ConvertRequest{Query: query})
+			if err != nil {
+				results <- err
+				return
+			}
+			if len(res.GetWarnings()) > 0 {
+				results <- fmt.Errorf("E%02d soft-failed: %v", k, res.GetWarnings())
+				return
+			}
+			paths[k] = res.GetMetadata().AsMap()["thumbnail_path"].(string)
+			results <- nil
+		}(i)
+	}
+	for i := 0; i < runs; i++ {
+		if err := <-results; err != nil {
+			t.Fatalf("concurrent Convert: %v", err)
+		}
+	}
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read thumb %s: %v", p, err)
+		}
+		if len(data) < 2 || data[0] != 0xFF || data[1] != 0xD8 {
+			t.Fatalf("thumb %s is not a JPEG (magic bytes): %d bytes", p, len(data))
+		}
+	}
+	if _, err := os.Stat(filepath.Join(thumbs, "overlap.log")); err == nil {
+		t.Fatalf("grab runs overlapped: %s recorded a second run finding the lock held", thumbs)
 	}
 }
 
