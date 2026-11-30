@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactElement } from "react";
 
+import { humanizeField } from "@/components/metadata/ParserFooter";
 import type { FacetDTO, FacetSelection } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -54,30 +55,47 @@ export function FacetChips(props: {
     return null;
   }
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-4">
       {served.map((facet) => (
-        <div
+        <section
           key={facet.param}
           role="group"
           aria-label={`Filter by ${facet.param}`}
-          className="flex flex-wrap items-center gap-1"
+          className="flex flex-col gap-1.5"
         >
-          {facet.values.map((entry) => {
-            const active = props.active[facet.param] === entry.value;
-            return (
-              <button
-                key={entry.value}
-                type="button"
-                className={cn("chip", active && "chip-active")}
-                aria-pressed={active}
-                onClick={() => props.onToggle(facet.param, entry.value)}
-              >
-                {entry.value}
-                <span className="tabular-nums">{String(entry.count)}</span>
-              </button>
-            );
-          })}
-        </div>
+          {/* The type header reads FIRST: the served key, humanized
+              (underscore→space — the ParserFooter labeler; no per-key map,
+              a new facet labels itself), with the served value count as the
+              scale signal beside it. */}
+          <div className="flex items-baseline gap-2">
+            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              {humanizeField(facet.key)}
+            </span>
+            <span className="text-xs tabular-nums text-muted-foreground">
+              {String(facet.values.length)}
+            </span>
+          </div>
+          {/* The values stay visible but bounded — a scroll region, so a
+              347-value facet cannot wall the grid off (the header names the
+              type; the chips inside pick a value). */}
+          <div className="flex max-h-36 flex-wrap content-start items-center gap-1 overflow-y-auto pr-1">
+            {facet.values.map((entry) => {
+              const active = props.active[facet.param] === entry.value;
+              return (
+                <button
+                  key={entry.value}
+                  type="button"
+                  className={cn("chip", active && "chip-active")}
+                  aria-pressed={active}
+                  onClick={() => props.onToggle(facet.param, entry.value)}
+                >
+                  {entry.value}
+                  <span className="tabular-nums">{String(entry.count)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       ))}
     </div>
   );

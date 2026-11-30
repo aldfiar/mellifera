@@ -109,6 +109,25 @@ describe("FacetChips — component", () => {
     ).toContain("chip-active");
   });
 
+  it("labels every group with a visible served-key header and its value count — the type reads before the values", () => {
+    const onToggle = vi.fn();
+    // A 300-value facet cannot wall the grid off: the header names the type
+    // (humanized served key — no per-key map) with the served count beside
+    // it, and the values sit inside a bounded scroll region (max-h + overflow).
+    const studio: FacetDTO = {
+      key: "studio",
+      param: "studio",
+      values: Array.from({ length: 300 }, (_, i) => ({ value: `S${String(i)}`, count: 1 })),
+    };
+    render(<FacetChips facets={[studio]} active={{}} onToggle={onToggle} />);
+    const group = screen.getByRole("group", { name: "Filter by studio" });
+    expect(group.textContent).toContain("studio");
+    expect(group.textContent).toContain("300");
+    const region = group.querySelector(".overflow-y-auto");
+    expect(region).not.toBeNull();
+    expect(region?.className).toContain("max-h-36");
+  });
+
   it("renders ONLY non-excluded params — an endpoint-excluded facet is absent, not dead chrome", () => {
     const onToggle = vi.fn();
     // The movies grid's wiring: /items carries no facet-status param (its
