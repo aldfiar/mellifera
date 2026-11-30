@@ -38,6 +38,11 @@ import { cn } from "@/lib/utils";
 // palette's primary token — the same selection law as Home's type chips),
 // announced to AT through aria-pressed. Toggling is the caller's onToggle —
 // the component owns no state.
+//
+// The lane is STICKY (top of the viewport, translucent over the grid): a
+// filter pick narrows the grid but must never strand the other options
+// off-screen — the controls stay visible for the whole browse. The null
+// return above keeps the sticky band from painting when absent.
 export function FacetChips(props: {
   facets?: FacetDTO[];
   exclude?: readonly string[];
@@ -55,7 +60,7 @@ export function FacetChips(props: {
     return null;
   }
   return (
-    <div className="flex flex-col gap-4">
+    <div className="sticky top-0 z-10 -mx-1 flex flex-col gap-4 bg-background/95 px-1 pb-2 pt-1 backdrop-blur-sm">
       {served.map((facet) => (
         <section
           key={facet.param}
