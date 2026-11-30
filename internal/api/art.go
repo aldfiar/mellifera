@@ -298,12 +298,14 @@ func (a *app) artworkFor(ctx context.Context, kind string, rows []artRow, n nami
 				remote = p[0].url
 			}
 		}
-		// The own-thumbnail floor (the card law: poster → thumbnail): a row
+		// The own-thumbnail floor (the card law: poster → thumbnail): an ITEM
 		// whose chain carries no usable poster still previews its own
 		// frame-grabber grab — the client-side thumb variant URL, the same
-		// leg the "thumb" override pins. Own data beats inherited: the row
-		// leaves the absent bucket here, before the series fallback reads.
-		if final == "" && remote == "" && thumbFact(doc) != "" {
+		// leg the "thumb" override pins (the variant route is items-only;
+		// series rows keep the poster/inherit legs). Own data beats
+		// inherited: the row leaves the absent bucket here, before the
+		// series fallback reads.
+		if kind == artKindItem && final == "" && remote == "" && thumbFact(doc) != "" {
 			final = itemThumbPath(row.id)
 		}
 		switch {
