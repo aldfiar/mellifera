@@ -667,9 +667,10 @@ func TestFacetCarriesDeclared(t *testing.T) {
 }
 
 // TestFacetDocsGrain pins the facet doc input's module grain: serial
-// libraries count their series documents, every other module counts its
-// TOP-LEVEL item documents (the /items listing grain — a chip count and its
-// paged stream agree); tombstoned rows contribute nothing on both grains.
+// libraries count their series documents, every other module counts EVERY
+// live item document (the default /items listing serves the same set —
+// prod's adult items all live nested); tombstoned rows contribute nothing
+// on both grains.
 func TestFacetDocsGrain(t *testing.T) {
 	st, ctx, w := facetDeclarationFixture(t)
 
@@ -691,8 +692,8 @@ func TestFacetDocsGrain(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("PutItem top: %v", err)
 	}
-	// A nested file: top-level law excludes it from the listing, so it is
-	// excluded from the chips too.
+	// A nested file: prod's adult items ALL live nested — the count covers
+	// every live document, nested included.
 	if err := st.PutItem(ctx, store.Item{
 		ID: "it_nested", ModuleID: "declared", LibraryID: items, FileID: "f_nested",
 		RelativePath: "sub/Nested.mkv",
@@ -714,8 +715,11 @@ func TestFacetDocsGrain(t *testing.T) {
 	}
 
 	itemDocs := w.Deps.FacetDocs(strconv.FormatInt(items, 10))
-	if len(itemDocs) != 1 || !strings.Contains(string(itemDocs[0]), "DakotaQ") {
-		t.Fatalf("items facetDocs = %d docs, want exactly the top-level live item (nested + deleted excluded)", len(itemDocs))
+	if len(itemDocs) != 2 {
+		t.Fatalf("items facetDocs = %d docs, want the two live items (deleted excluded)", len(itemDocs))
+	}
+	if !strings.Contains(string(itemDocs[0]), "DakotaQ") && !strings.Contains(string(itemDocs[1]), "DakotaQ") {
+		t.Fatalf("items facetDocs lost the cast-bearing doc: %v", itemDocs)
 	}
 }
 
@@ -756,7 +760,10 @@ func TestFacetDocsGrainCorpusLeg(t *testing.T) {
 		t.Fatalf("corpus serial docs = %d, want exactly the live series doc", len(sd))
 	}
 	id := docs[strconv.FormatInt(items, 10)]
-	if len(id) != 1 || !strings.Contains(string(id[0]), "DakotaQ") {
-		t.Fatalf("corpus items docs = %d, want exactly the top-level item (nested excluded)", len(id))
+	if len(id) != 2 {
+		t.Fatalf("corpus items docs = %d, want the two live items (deleted excluded)", len(id))
+	}
+	if !strings.Contains(string(id[0]), "DakotaQ") && !strings.Contains(string(id[1]), "DakotaQ") {
+		t.Fatalf("corpus items docs lost the cast-bearing doc: %v", id)
 	}
 }

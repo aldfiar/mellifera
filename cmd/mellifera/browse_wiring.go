@@ -230,9 +230,8 @@ func (c *browseComposer) resolver(libraryID string, raw json.RawMessage) map[str
 
 // facetDocs reads one library's raw documents at the library's module grain
 // (browse.Deps.FacetDocs): series rows for serial modules — the grain the
-// About panel serves — and top-level item documents for every other module,
-// whose listings are items-grain (the facets must count exactly what the
-// chips filter). Tombstoned rows contribute nothing on either grain.
+// About panel serves — and live item documents for every other module.
+// Tombstoned rows contribute nothing on either grain.
 func (c *browseComposer) facetDocs(libraryID string) []json.RawMessage {
 	id, err := strconv.ParseInt(libraryID, 10, 64)
 	if err != nil {
@@ -262,12 +261,13 @@ func (c *browseComposer) facetDocs(libraryID string) []json.RawMessage {
 	return docs
 }
 
-// itemDocs pages one library's top-level item documents — the /items
-// listing grain, so a chip count and its paged stream agree byte-for-byte.
+// itemDocs pages one library's live item documents — every non-deleted
+// document counts (the default /items listing serves the same set; the
+// request-time folder and facet filters narrow from here, never widen).
 func (c *browseComposer) itemDocs(id int64) []json.RawMessage {
 	docs := make([]json.RawMessage, 0, 256)
 	for offset := 0; ; offset += browseWalkBatch {
-		batch, err := c.st.QueryItems(context.Background(), id, "", "", true, browseWalkBatch, offset, access.System())
+		batch, err := c.st.QueryItems(context.Background(), id, "", "", false, browseWalkBatch, offset, access.System())
 		if err != nil {
 			slog.Warn("browse: facet item read failed", "library", id, "error", err)
 			return nil
@@ -629,8 +629,8 @@ func (c *browseComposer) walkItems(
 	after time.Time, override func(string) string, out *browseCorpus,
 ) error {
 	libID := strconv.FormatInt(lib.ID, 10)
-	// Items-grain modules' facet docs are exactly the top-level items the
-	// /items listing serves (a chip count and its paged stream agree);
+	// Items-grain modules' facet docs are every live item document (the
+	// default listing serves the same set; request-time filters narrow);
 	// serial modules' facets stay the series grain — episode items never join.
 	mod, err := c.reg.Get(lib.ModuleID)
 	itemsGrain := err == nil && mod.MediaType != "serial"
@@ -645,7 +645,7 @@ func (c *browseComposer) walkItems(
 			}
 			out.liveIDs[it.ID] = true
 			out.stamp(it.UpdatedAt)
-			if itemsGrain && !strings.Contains(it.RelativePath, "/") {
+			if itemsGrain {
 				out.facetDocs[libID] = append(out.facetDocs[libID], it.Document)
 			}
 			if after.IsZero() || it.UpdatedAt.After(after) {
