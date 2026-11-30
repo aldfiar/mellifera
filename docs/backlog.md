@@ -299,3 +299,25 @@ Seeded non-blocking at the gate (the change's review.md residual seeds):
   refuses («unknown section», hand-authored narrative sections); needs a
   dedicated contract-repair pass (move narrative to topics/ or
   annotations) before the tree page can regenerate.
+
+## dynamic-metadata-filters phase-2 residuals (archived 2026-11-30)
+
+Phase-2 work the archived change explicitly deferred (its design non-goals
++ residual OQs), riding the shipped declared-facet substrate:
+
+- **Range filters** — the machinery path already carries `aired_on` counting
+  (machinery-only today: counting + matching tested, not operator-declared).
+  Activating it, then numeric `advisory.*` members (javinizer `advisory` —
+  not a convention key, so via dot-path declarations beside euro-parser's
+  `series`).
+- **Branch B: census-based key discovery** on A's counting substrate —
+  serve a discovery surface listing which declared keys carry values where,
+  so the operator composes declarations from evidence instead of guesses.
+- **Cast top-N / search-within-facet** — the cast facet serves ALL its
+  values (serve-all MVP per D6); if a lane gets unwieldy at larger
+  libraries, add top-N truncation or a search-within-facet param.
+- **RFC3339 same-second watermark edge (pre-existing posture, rides
+  unchanged)** — two content updates within one second may race the
+  watermark walk's `after` comparison (`internal/browse/service.go:24-39`);
+  the declared-facet change rode the walk without worsening it (residual
+  OQ-1).

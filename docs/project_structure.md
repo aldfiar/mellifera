@@ -1,6 +1,6 @@
 # Project Structure
 
-<!-- wf:regen:stamp emitter=2 map_fp=composite:05ed231dabe61e64946e93c61dcfe1bb95e0a4800f7ccd43591a0c5f0acf4328 -->
+<!-- wf:regen:stamp emitter=2 map_fp=composite:6bb0e721d1cdd259a66c57d7ee2e500ed8940ad48068b046963b83d817d4db15 -->
 
 <!-- wf:regen:annotations -->
 # Mellifera — Project Structure
@@ -1591,7 +1591,7 @@ dynamic-metadata-filters/
 │   ├── prior-art.md
 │   ├── project_structure.md
 │   └── ui-roadmap.md
-├── internal/            # 356 files
+├── internal/            # 357 files
 │   ├── access/        # 5 files
 │   │   ├── context.go
 │   │   ├── context_test.go
@@ -1774,7 +1774,7 @@ dynamic-metadata-filters/
 │   │   ├── state_test.go
 │   │   ├── user.go
 │   │   └── users_test.go
-│   ├── itest/         # 57 files
+│   ├── itest/         # 58 files
 │   │   ├── externalstubbin/                        # 3 files
 │   │   │   ├── main.go
 │   │   │   ├── pluginsvc.go
@@ -1784,6 +1784,7 @@ dynamic-metadata-filters/
 │   │   │       └── main.go
 │   │   ├── accounts_ac_matrix_test.go
 │   │   ├── accounts_joint_test.go
+│   │   ├── dynamic_filters_joint_test.go
 │   │   ├── element_hermetic_e2e_test.go
 │   │   ├── element_parsers_test.go
 │   │   ├── eviction_joint_test.go
@@ -1984,8 +1985,8 @@ dynamic-metadata-filters/
 │       ├── swagger.go
 │       ├── web.go
 │       └── web_test.go
-├── openspec/            # 733 files
-│   ├── changes/     # 698 files
+├── openspec/            # 743 files
+│   ├── changes/     # 708 files
 │   │   ├── 2026-10-30-frontier-pinned-eviction/  # 4 files
 │   │   │   ├── specs/          # 1 files
 │   │   │   │   └── packaged-playback/  # 1 files
@@ -2982,6 +2983,21 @@ dynamic-metadata-filters/
 │   │   │   │   ├── review.md
 │   │   │   │   └── tasks.md
 │   │   │   └── .gitkeep
+│   │   ├── dynamic-metadata-filters/             # 10 files
+│   │   │   ├── handoffs/       # 2 files
+│   │   │   │   ├── session.md
+│   │   │   │   └── wf-surveyor.md
+│   │   │   ├── specs/          # 2 files
+│   │   │   │   ├── library-facets/         # 1 files
+│   │   │   │   │   └── spec.md
+│   │   │   │   └── media-data-convention/  # 1 files
+│   │   │   │       └── spec.md
+│   │   │   ├── .openspec.yaml
+│   │   │   ├── README.md
+│   │   │   ├── design.md
+│   │   │   ├── integration.md
+│   │   │   ├── proposal.md
+│   │   │   └── tasks.md
 │   │   ├── transcode-lane/                       # 10 files
 │   │   │   ├── specs/          # 1 files
 │   │   │   │   └── packaged-playback/  # 1 files
@@ -3371,7 +3387,7 @@ dynamic-metadata-filters/
 
 ## Generated artifacts
 
-- `.tmp/.source_map.json` — source map (files=722; auto-built on miss/stale by `wf index` consumers)
+- `.tmp/.source_map.json` — source map (files=723; auto-built on miss/stale by `wf index` consumers)
 - `.tmp/.project_context.json` — project context (/analyze is its only writer): project=? kind=?
 
 ## File Counts
@@ -3435,7 +3451,7 @@ dynamic-metadata-filters/
 | cmd/ | 38 |
 | cmd/mellifera/ | 38 |
 | docs/ | 12 |
-| internal/ | 356 |
+| internal/ | 357 |
 | internal/access/ | 5 |
 | internal/api/ | 91 |
 | internal/api/testdata/ | 3 |
@@ -3446,7 +3462,7 @@ dynamic-metadata-filters/
 | internal/browse/ | 7 |
 | internal/enrich/ | 43 |
 | internal/identity/ | 13 |
-| internal/itest/ | 57 |
+| internal/itest/ | 58 |
 | internal/itest/externalstubbin/ | 3 |
 | internal/itest/testdata/ | 1 |
 | internal/itest/testdata/element-parser/ | 1 |
@@ -3472,8 +3488,8 @@ dynamic-metadata-filters/
 | internal/web/api/ | 2 |
 | internal/web/dist/ | 3 |
 | internal/web/dist/assets/ | 2 |
-| openspec/ | 733 |
-| openspec/changes/ | 698 |
+| openspec/ | 743 |
+| openspec/changes/ | 708 |
 | openspec/changes/2026-10-30-frontier-pinned-eviction/ | 4 |
 | openspec/changes/2026-10-30-frontier-pinned-eviction/specs/ | 1 |
 | openspec/changes/2026-10-30-frontier-pinned-eviction/specs/packaged-playback/ | 1 |
@@ -3784,6 +3800,11 @@ dynamic-metadata-filters/
 | openspec/changes/archive/2026-11-27-external-plugins/specs/async-enrichment/ | 1 |
 | openspec/changes/archive/2026-11-27-external-plugins/specs/client-relayed-fetch/ | 1 |
 | openspec/changes/archive/2026-11-27-external-plugins/specs/plugin-pipeline/ | 1 |
+| openspec/changes/dynamic-metadata-filters/ | 10 |
+| openspec/changes/dynamic-metadata-filters/handoffs/ | 2 |
+| openspec/changes/dynamic-metadata-filters/specs/ | 2 |
+| openspec/changes/dynamic-metadata-filters/specs/library-facets/ | 1 |
+| openspec/changes/dynamic-metadata-filters/specs/media-data-convention/ | 1 |
 | openspec/changes/transcode-lane/ | 10 |
 | openspec/changes/transcode-lane/specs/ | 1 |
 | openspec/changes/transcode-lane/specs/packaged-playback/ | 1 |

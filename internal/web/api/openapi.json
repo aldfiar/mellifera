@@ -4571,7 +4571,7 @@
                     }
                 },
                 "source_chain": {
-                    "description": "SourceChain is the module's gate-resolved source chain in CHAIN order\n(media-data-convention D6) — the served resolution order the projection\nwalks (budget — see Deps.SourceInventory).",
+                    "description": "SourceChain is the module's gate-resolved source chain in CHAIN order —\nthe served resolution order the projection\nwalks (budget — see Deps.SourceInventory).",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.titleSourceBinding"
@@ -5056,6 +5056,9 @@
                 "key": {
                     "type": "string"
                 },
+                "param": {
+                    "type": "string"
+                },
                 "values": {
                     "type": "array",
                     "items": {
@@ -5168,7 +5171,7 @@
                     "type": "string"
                 },
                 "metadata": {
-                    "description": "Metadata is the convention projection (media-data-convention D5) — the\nsame read-time block seriesDTO carries.",
+                    "description": "Metadata is the convention projection — the\nsame read-time block seriesDTO carries.",
                     "type": "object",
                     "additionalProperties": {}
                 },
@@ -5837,7 +5840,7 @@
                     "type": "integer"
                 },
                 "metadata": {
-                    "description": "Metadata is the convention projection (media-data-convention D5):\nabout/cast/episode resolved over the gate-resolved chain — first\nenabled carrier wins WHOLE; omitempty when none.",
+                    "description": "Metadata is the convention projection:\nabout/cast/episode resolved over the gate-resolved chain — first\nenabled carrier wins WHOLE; omitempty when none.",
                     "type": "object",
                     "additionalProperties": {}
                 },

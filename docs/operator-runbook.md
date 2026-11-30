@@ -187,6 +187,22 @@ Seven subprocess binaries ship (all pure Go, built by `make build-plugin`):
   jpeg/png only — webp/heic get their dims from exiftool at enrichment).
   RAW extensions (`.cr2 .nef .arw .dng`) are deferred — see
   [`backlog.md`](backlog.md).
+- **Facet keys (`filter_fields`).** A module's library-facet key set is a
+  module-level `filter_fields` declaration (`internal/module`); absent/empty
+  decodes nil and the listing endpoints resolve the implicit trio
+  `{genres→genre, kind→kind, status→status}` — today's behavior. The adult
+  module's cast/studio facets are NOT pre-activated: they arrive via an
+  operator module-config PUT declaring `[cast→cast, studio→studio,
+  genres→genre]`, which ships AFTER the core+SPA+TV release (the implicit
+  default changes nothing on its own, so the release is safe alone).
+  Decode-time law: a declaration with an unknown key, a non-trio key
+  claiming a reserved param, a trio key off its canonical param, or a param
+  named twice is REFUSED at decode (the caller keeps the module's prior
+  config); the trio's canonical params (genres→genre, kind→kind,
+  status→status) are the one exemption. About-blast note: if a future
+  description-carrying winner on an adult library changes the About panel,
+  it becomes the legacy trio's source — the two-block facet law keeps the
+  facets correct either way; no operator action needed.
 
 ## 5. The async enrichment queue (operations)
 
