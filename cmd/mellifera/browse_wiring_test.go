@@ -718,3 +718,45 @@ func TestFacetDocsGrain(t *testing.T) {
 		t.Fatalf("items facetDocs = %d docs, want exactly the top-level live item (nested + deleted excluded)", len(itemDocs))
 	}
 }
+
+// The boot leg of the grain law: the corpus walk's facet docs agree with the
+// targeted-recompute closure — serial = series docs, items-grain = top-level
+// items (the corpus feeds Build's facet aggregates, not just the index).
+func TestFacetDocsGrainCorpusLeg(t *testing.T) {
+	st, ctx, w := facetDeclarationFixture(t)
+
+	serials, err := st.CreateLibrary(ctx, "serial", "/data/corpus-serial", "Serials")
+	if err != nil {
+		t.Fatalf("CreateLibrary serial: %v", err)
+	}
+	browsePutSeries(t, st, ctx, serials, "Ария", "")
+
+	items, err := st.CreateLibrary(ctx, "declared", "/data/corpus-items", "Items")
+	if err != nil {
+		t.Fatalf("CreateLibrary declared: %v", err)
+	}
+	if err := st.PutItem(ctx, store.Item{
+		ID: "it_ctop", ModuleID: "declared", LibraryID: items, FileID: "f_ctop",
+		RelativePath: "Top.mkv",
+		Document:     []byte(`{"sources": {"euro-parser": {"title": "T", "cast": [{"name": "DakotaQ"}]}}}`),
+	}); err != nil {
+		t.Fatalf("PutItem top: %v", err)
+	}
+	if err := st.PutItem(ctx, store.Item{
+		ID: "it_cnest", ModuleID: "declared", LibraryID: items, FileID: "f_cnest",
+		RelativePath: "sub/Cnest.mkv",
+		Document:     []byte(`{"sources": {}}`),
+	}); err != nil {
+		t.Fatalf("PutItem nested: %v", err)
+	}
+
+	_, docs, _ := w.Deps.Corpus()
+	sd := docs[strconv.FormatInt(serials, 10)]
+	if len(sd) != 1 || !strings.Contains(string(sd[0]), browseAriaDoc) {
+		t.Fatalf("corpus serial docs = %d, want exactly the live series doc", len(sd))
+	}
+	id := docs[strconv.FormatInt(items, 10)]
+	if len(id) != 1 || !strings.Contains(string(id[0]), "DakotaQ") {
+		t.Fatalf("corpus items docs = %d, want exactly the top-level item (nested excluded)", len(id))
+	}
+}

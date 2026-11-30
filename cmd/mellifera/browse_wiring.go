@@ -629,6 +629,11 @@ func (c *browseComposer) walkItems(
 	after time.Time, override func(string) string, out *browseCorpus,
 ) error {
 	libID := strconv.FormatInt(lib.ID, 10)
+	// Items-grain modules' facet docs are exactly the top-level items the
+	// /items listing serves (a chip count and its paged stream agree);
+	// serial modules' facets stay the series grain — episode items never join.
+	mod, err := c.reg.Get(lib.ModuleID)
+	itemsGrain := err == nil && mod.MediaType != "serial"
 	for offset := 0; ; offset += browseWalkBatch {
 		batch, err := c.st.QueryItems(ctx, lib.ID, "", "", false, browseWalkBatch, offset, access.System())
 		if err != nil {
@@ -640,6 +645,9 @@ func (c *browseComposer) walkItems(
 			}
 			out.liveIDs[it.ID] = true
 			out.stamp(it.UpdatedAt)
+			if itemsGrain && !strings.Contains(it.RelativePath, "/") {
+				out.facetDocs[libID] = append(out.facetDocs[libID], it.Document)
+			}
 			if after.IsZero() || it.UpdatedAt.After(after) {
 				name := c.itemName(ctx, namer, it, override)
 				out.entries = append(out.entries, browse.Entry{
