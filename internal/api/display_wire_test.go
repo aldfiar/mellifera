@@ -17,8 +17,8 @@ import (
 // with one serial library (the module-default-shape element template, group
 // style left at the "" = clean default), one ready series carrying BOTH a
 // parser title and a stored series override, one composed episode item, and
-// one fact-free item (the "" floor). Returns the handler, the store, the
-// library id, the series row, and the two item ids.
+// one fact-free item flooring to its file segment. Returns the handler, the
+// store, the library id, the series row, and the two item ids.
 func displayWireAPI(t *testing.T) (http.Handler, *store.Store, int64, store.Series, string, string) {
 	t.Helper()
 	st := openAPIStore(t)
@@ -124,7 +124,8 @@ func rawItems(t *testing.T, resp *http.Response) []map[string]json.RawMessage {
 // wire — empty string, never an absent field — and the served chains hold:
 // the composed episode name flows through the SERIES override first (the
 // composed {title} tier is seriesDisplayTitle), while the item's own
-// override still beats the composed name; the fact-free item floors to "".
+// override still beats the composed name; the fact-free item floors to its
+// file segment.
 func TestDisplayNameWire(t *testing.T) {
 	h, st, libID, sr, episodeID, filmID := displayWireAPI(t)
 	ctx := context.Background()
@@ -147,9 +148,10 @@ func TestDisplayNameWire(t *testing.T) {
 		if got := byID[episodeID]; got != "Моё сериальное имя · S02E06" {
 			t.Fatalf("episode display_name = %q, want %q", got, "Моё сериальное имя · S02E06")
 		}
-		// The fact-free item floors honestly: "" present, never fabricated.
-		if got := byID[filmID]; got != "" {
-			t.Fatalf("film display_name = %q, want the empty floor", got)
+		// The fact-free item floors honestly to its file segment — present,
+		// never fabricated, and never a composed name.
+		if got := byID[filmID]; got != "Обложка альбома.flac" {
+			t.Fatalf("film display_name = %q, want the file-segment floor", got)
 		}
 	})
 
@@ -206,8 +208,9 @@ func TestDisplayNameWire(t *testing.T) {
 // routes: a VANISHED library row must never turn a previously-200 route into
 // a 500. With the library row deleted the namer is empty — no element
 // template, no series map — so every route still answers 200 and
-// display_name renders from the floor tiers (the item's _view title, the
-// series' own stored override), "" when nothing resolves; the field stays
+// display_name renders from the floor tiers (the item's _view title, then
+// the relative path's last file segment; the series' own stored override),
+// "" only for a pathless item that resolves nothing; the field stays
 // PRESENT on every served row, never an absent key.
 func TestDisplayNameMissingLibraryFloor(t *testing.T) {
 	h, st, libID, sr, episodeID, filmID := displayWireAPI(t)
@@ -233,8 +236,8 @@ func TestDisplayNameMissingLibraryFloor(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
 		}
-		if got := displayField(t, rawObject(t, resp, "item")); got != "" {
-			t.Fatalf("film display_name = %q, want the empty floor (present, never an absent key)", got)
+		if got := displayField(t, rawObject(t, resp, "item")); got != "Обложка альбома.flac" {
+			t.Fatalf("film display_name = %q, want the file-segment floor (present, never an absent key)", got)
 		}
 	})
 
