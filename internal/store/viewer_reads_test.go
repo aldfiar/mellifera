@@ -131,7 +131,7 @@ func TestLibraryReadsViewerScoped(t *testing.T) {
 		if _, _, err := s.LibrarySummary(ctx, seed.libB, vUser); !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("LibrarySummary(hidden) = %v, want wrapped sql.ErrNoRows", err)
 		}
-		if _, err := s.LibraryFolders(ctx, seed.libB, vUser); !errors.Is(err, sql.ErrNoRows) {
+		if _, err := s.LibraryFolders(ctx, seed.libB, 1, vUser); !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("LibraryFolders(hidden) = %v, want wrapped sql.ErrNoRows", err)
 		}
 		// Hidden is only for the scoped viewer: the row still exists for System.
@@ -158,7 +158,7 @@ func TestLibraryReadsViewerScoped(t *testing.T) {
 		if updated == "" {
 			t.Fatalf("LibrarySummary(granted) updatedAt = \"\", want the item's stamp")
 		}
-		folders, err := s.LibraryFolders(ctx, seed.libA, vUser)
+		folders, err := s.LibraryFolders(ctx, seed.libA, 1, vUser)
 		if err != nil {
 			t.Fatalf("LibraryFolders(granted): %v", err)
 		}

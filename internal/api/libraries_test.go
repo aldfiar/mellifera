@@ -317,9 +317,10 @@ func TestLibrarySummary(t *testing.T) {
 	})
 }
 
-// TestLibraryFolders covers GET /api/v1/libraries/{id}/folders: depth-1
-// prefixes with counts, path-sorted, "" for top-level files, unknown → 404,
-// non-integer → 400 (web-ui-phase-3 1.6).
+// TestLibraryFolders covers GET /api/v1/libraries/{id}/folders: folder
+// prefixes with counts at the requested depth, path-sorted, "" for top-level
+// files; the ?depth= law — absent/non-integer/negative falls back to depth 1,
+// above 5 clamps to 5; unknown → 404, non-integer → 400 (web-ui-phase-3 1.6).
 func TestLibraryFolders(t *testing.T) {
 	h, st := newLibraryAPI(t)
 	ctx := context.Background()
@@ -332,8 +333,21 @@ func TestLibraryFolders(t *testing.T) {
 	seedItem(t, st, libID, "fid-3", "nature/c.jpg")
 	seedItem(t, st, libID, "fid-4", "root.jpg")
 
-	t.Run("depth1_prefixes_sorted", func(t *testing.T) {
-		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(libID)+"/folders", "", adminToken)
+	// The depth fixture mirrors the store law's vr seed: two second-level
+	// classes, one loose first-level file, one top-level file.
+	vrID, err := st.CreateLibrary(ctx, "video", "/media/vr", "VR")
+	if err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	seedItem(t, st, vrID, "fid-vr-1", "vr/japan-style/one.mp4")
+	seedItem(t, st, vrID, "fid-vr-2", "vr/japan-style/two.mp4")
+	seedItem(t, st, vrID, "fid-vr-3", "vr/euro/one.mp4")
+	seedItem(t, st, vrID, "fid-vr-4", "vr/loose.mp4")
+	seedItem(t, st, vrID, "fid-vr-5", "top.mp4")
+
+	foldersOf := func(t *testing.T, id int64, query string) libraryFoldersResponse {
+		t.Helper()
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(id)+"/folders"+query, "", adminToken)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
@@ -342,14 +356,60 @@ func TestLibraryFolders(t *testing.T) {
 		if err := json.NewDecoder(resp.Body).Decode(&fr); err != nil {
 			t.Fatalf("decode folders: %v", err)
 		}
-		want := []folderDTO{{Path: "", Items: 1}, {Path: "2026", Items: 2}, {Path: "nature", Items: 1}}
+		return fr
+	}
+	assertFolders := func(t *testing.T, query string, want []folderDTO) {
+		t.Helper()
+		fr := foldersOf(t, libID, query)
 		if len(fr.Folders) != len(want) {
-			t.Fatalf("folders = %+v, want %+v", fr.Folders, want)
+			t.Fatalf("folders%s = %+v, want %+v", query, fr.Folders, want)
 		}
 		for i, w := range want {
 			if fr.Folders[i] != w {
-				t.Fatalf("folders[%d] = %+v, want %+v (path-sorted, \"\" for root files)", i, fr.Folders[i], w)
+				t.Fatalf("folders%s[%d] = %+v, want %+v (path-sorted, \"\" for root files)", query, i, fr.Folders[i], w)
 			}
+		}
+	}
+	assertVRFolders := func(t *testing.T, query string, want []folderDTO) {
+		t.Helper()
+		fr := foldersOf(t, vrID, query)
+		if len(fr.Folders) != len(want) {
+			t.Fatalf("folders%s = %+v, want %+v", query, fr.Folders, want)
+		}
+		for i, w := range want {
+			if fr.Folders[i] != w {
+				t.Fatalf("folders%s[%d] = %+v, want %+v", query, i, fr.Folders[i], w)
+			}
+		}
+	}
+
+	t.Run("depth1_prefixes_sorted", func(t *testing.T) {
+		assertFolders(t, "", []folderDTO{{Path: "", Items: 1}, {Path: "2026", Items: 2}, {Path: "nature", Items: 1}})
+	})
+
+	// The depth fixture's fully-expanded body: loose vr/loose.mp4 groups under
+	// "vr" (the shallow-file rule), never one singleton entry per file.
+	vrExpanded := []folderDTO{
+		{Path: "", Items: 1},
+		{Path: "vr", Items: 1},
+		{Path: "vr/euro", Items: 1},
+		{Path: "vr/japan-style", Items: 2},
+	}
+
+	t.Run("depth_2_groups_second_level", func(t *testing.T) {
+		assertVRFolders(t, "?depth=2", vrExpanded)
+	})
+
+	// The cap: 99 exceeds every real path here, so the depth-5 aggregate is
+	// the fully-expanded body.
+	t.Run("depth_99_clamps_to_cap", func(t *testing.T) {
+		assertVRFolders(t, "?depth=99", vrExpanded)
+	})
+
+	t.Run("depth_non_integer_falls_back_to_depth_1", func(t *testing.T) {
+		want := []folderDTO{{Path: "", Items: 1}, {Path: "vr", Items: 4}}
+		for _, query := range []string{"?depth=abc", "?depth=-3"} {
+			assertVRFolders(t, query, want)
 		}
 	})
 

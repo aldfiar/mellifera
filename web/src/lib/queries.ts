@@ -265,17 +265,20 @@ export function useLibrarySummary(id: number): UseQueryResult<LibrarySummary> {
 }
 
 // useLibraryFolders — GET /api/v1/libraries/{id}/folders via getLibraryFolders
-// (web-ui-phase-3 group 5). Keyed ["library-folders", id]: one cache entry per
-// library, mirroring the summary hook's per-library keying. Wire shape
-// mirrored verbatim (libraryFoldersResponse — depth-1 prefixes path-sorted;
-// top-level files report path ""). `enabled` guards a not-yet-parsed route id
-// (NaN) like useLibrarySummary.
+// (web-ui-phase-3 group 5). Keyed ["library-folders", id, depth ?? 1]: one
+// cache entry per library AND depth — a depth-1 consumer never reads a
+// depth-2 body (the depth fold in the key is the cache-collision guard;
+// prefix-keyed invalidations, e.g. the delete mutation's removal, match every
+// depth). Wire shape mirrored verbatim (libraryFoldersResponse — prefixes
+// path-sorted; top-level files report path ""). `enabled` guards a
+// not-yet-parsed route id (NaN) like useLibrarySummary.
 export function useLibraryFolders(
   id: number,
+  depth?: number,
 ): UseQueryResult<LibraryFoldersResponse> {
   return useQuery({
-    queryKey: ["library-folders", id],
-    queryFn: () => getLibraryFolders(id),
+    queryKey: ["library-folders", id, depth ?? 1],
+    queryFn: () => getLibraryFolders(id, depth),
     enabled: Number.isFinite(id),
   });
 }

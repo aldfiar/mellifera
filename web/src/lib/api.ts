@@ -104,15 +104,16 @@ export interface LibrarySummary {
   updated_at: string;
 }
 
-// handlers.go folderDTO — one depth-1 folder prefix + its item count (GET
-// /api/v1/libraries/{id}/folders, web-ui-phase-3 group 1). Top-level files
+// handlers.go folderDTO — one folder prefix + its item count (GET
+// /api/v1/libraries/{id}/folders, web-ui-phase-3 group 1): depth-1 prefixes
+// by default, deeper composition via ?depth= (server-capped). Top-level files
 // report path "".
 export interface LibraryFolderDTO {
   path: string;
   items: number; // int64
 }
 
-// handlers.go libraryFoldersResponse — depth-1 prefixes, path-sorted; empty
+// handlers.go libraryFoldersResponse — folder prefixes, path-sorted; empty
 // array, never null
 export interface LibraryFoldersResponse {
   folders: LibraryFolderDTO[];
@@ -1313,12 +1314,17 @@ export async function getLibrarySummary(id: number): Promise<LibrarySummary> {
 }
 
 // getLibraryFolders — GET /api/v1/libraries/{id}/folders (handlers.go
-// libraryFolders). Depth-1 subfolder prefixes + item counts, path-sorted; 404
-// with the canonical not_found body for an unknown library.
+// libraryFolders). Subfolder prefixes + item counts, path-sorted; depth-1 by
+// default, `?depth=` rides the request only when set (server caps above 5);
+// 404 with the canonical not_found body for an unknown library.
 export async function getLibraryFolders(
   id: number,
+  depth?: number,
 ): Promise<LibraryFoldersResponse> {
-  return apiRequest<LibraryFoldersResponse>(ENDPOINTS.libraryFolders(id));
+  const path = ENDPOINTS.libraryFolders(id);
+  return apiRequest<LibraryFoldersResponse>(
+    depth === undefined ? path : `${path}?depth=${depth}`,
+  );
 }
 
 // listItems — GET /api/v1/items?library=&status=&limit=&offset= (handlers.go:
