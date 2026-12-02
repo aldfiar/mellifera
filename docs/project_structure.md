@@ -845,8 +845,9 @@ The viewer-shaped SPA shell on top of the admin/browse skeleton:
   superseded 2026-11-08: browse-scale rewrites Home onto the ONE
   `GET /home` rail call).
 - **Collections** (`pages/collections/Collection.tsx`): tv body (parsed chips
-  + raw filename + limit/offset paging), photos body (folder-chip client-side
-  filter + CSS-columns masonry with capture-date footers), serial body (the
+  + raw filename + limit/offset paging), photos body (depth-2 folder-chip lane
+  over server-side path_prefix/top_level picks, rendered in all four body
+  states + CSS-columns masonry with capture-date footers), serial body (the
   series grid + episode flow).
 - **Admin**: collections table (sticky header, edit overlay over
   `PATCH /libraries/{id}` — identity fields immutable), no plugin/enrich UI.
