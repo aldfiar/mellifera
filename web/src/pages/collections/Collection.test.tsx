@@ -425,6 +425,176 @@ describe("Collection — movies folder lane (library-folder-depth 1.3)", () => {
   });
 });
 
+describe("Collection — photos folder lane", () => {
+  // The photos body's depth-2 folders read's served shape: second-level
+  // prefixes beside the first-level ones, top-level files under path "".
+  const FOLDERS2 = [
+    { path: "", items: 1 },
+    { path: "euro", items: 2 },
+    { path: "euro/classics", items: 1 },
+  ];
+  const photo = (id: string, relativePath: string): ItemDTO =>
+    item(id, "image", relativePath, doc({ dateTaken: "2026-01-01T00:00:00Z" }));
+  const page = (offset: number, count: number): { items: ItemDTO[] } => ({
+    items: Array.from({ length: count }, (_, i) =>
+      photo(`itm_1_${offset + i}`, `euro/pic_${offset + i}.jpg`),
+    ),
+  });
+  // The folders + header seam only — each test adds its own /items handlers
+  // (specific entries BEFORE the generic ones: the mock matches by substring
+  // and earlier entries win).
+  const laneSeam = (): Record<string, () => Promise<Response>> => ({
+    // BEFORE headerSeam's generic "/api/v1/libraries" for the same reason.
+    "/api/v1/libraries/1/folders?depth=2": () =>
+      Promise.resolve(jsonResponse(200, { folders: FOLDERS2 })),
+    ...headerSeam("image", 3),
+  });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function lastItemsUrl(list: string[]): string {
+    const found = list.filter((u) => u.includes("/api/v1/items?"));
+    expect(found.length).toBeGreaterThan(0);
+    return found[found.length - 1] ?? "";
+  }
+
+  it("fetches the folders read with depth=2 and renders the served prefixes as chips with counts", async () => {
+    const calls: string[] = [];
+    fetchWith(
+      {
+        ...laneSeam(),
+        "/api/v1/items?library=1": () =>
+          Promise.resolve(
+            jsonResponse(200, { items: [photo("itm_1_p1", "euro/pic.jpg")] }),
+          ),
+      },
+      calls,
+    );
+    renderCollection("1");
+
+    expect(await screen.findByRole("link", { name: "Open pic" })).toBeDefined();
+    // The depth-2 read rode the request…
+    expect(
+      calls.filter((u) => u.includes("/api/v1/libraries/1/folders?depth=2")).length,
+    ).toBeGreaterThan(0);
+    // …and the chips are the served bytes verbatim, counts included.
+    const lane = screen.getByRole("group", { name: "Filter by folder" });
+    expect(within(lane).getByRole("button", { name: "All" })).toBeDefined();
+    expect(within(lane).getByRole("button", { name: "Top level 1" })).toBeDefined();
+    expect(within(lane).getByRole("button", { name: "euro 2" })).toBeDefined();
+    expect(within(lane).getByRole("button", { name: "euro/classics 1" })).toBeDefined();
+  });
+
+  it("a chip pick sends path_prefix (then top_level) on /items server-side and restarts at offset 0 with the row mounted through the refetch; All resets", async () => {
+    let resolvePicked: ((res: Response) => void) | undefined;
+    const calls: string[] = [];
+    fetchWith(
+      {
+        // Earlier entries win: the folder-filtered page (deferred so the
+        // mid-refetch DOM is observable), the top-level page and the offset
+        // page BEFORE the generic items read.
+        "/api/v1/items?library=1&path_prefix=euro&limit=50&offset=0": () =>
+          new Promise<Response>((resolve) => {
+            resolvePicked = resolve;
+          }),
+        "/api/v1/items?library=1&top_level=true&limit=50&offset=0": () =>
+          Promise.resolve(
+            jsonResponse(200, { items: [photo("itm_1_root", "root.jpg")] }),
+          ),
+        "offset=50": () => Promise.resolve(jsonResponse(200, page(50, 10))),
+        ...laneSeam(),
+        "/api/v1/items?library=1": () =>
+          Promise.resolve(jsonResponse(200, page(0, 50))),
+      },
+      calls,
+    );
+    renderCollection("1");
+
+    await screen.findByRole("link", { name: "Open pic_0" });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("link", { name: "Open pic_59" })).toBeDefined();
+
+    // Pick euro → the refetch is in flight (the deferred page has not
+    // resolved) and the chip row stays MOUNTED behind it — the lane law.
+    fireEvent.click(screen.getByRole("button", { name: "euro 2" }));
+    await waitFor(() => expect(resolvePicked).toBeDefined());
+    const lane = screen.getByRole("group", { name: "Filter by folder" });
+    expect(within(lane).getByRole("button", { name: "euro 2" })).toBeDefined();
+    // The request carries path_prefix (the server-side filter, the chip
+    // count's own stream) and the page restarted at offset 0.
+    resolvePicked?.(
+      jsonResponse(200, { items: [photo("itm_1_euro", "euro/only.jpg")] }),
+    );
+    expect(await screen.findByRole("link", { name: "Open only" })).toBeDefined();
+    const picked = lastItemsUrl(calls);
+    expect(picked).toContain("path_prefix=euro&");
+    expect(picked).toContain("offset=0");
+
+    // Top level chip → top_level=true, its own served page.
+    fireEvent.click(screen.getByRole("button", { name: /Top level/ }));
+    expect(await screen.findByRole("link", { name: "Open root" })).toBeDefined();
+    expect(lastItemsUrl(calls)).toContain("top_level=true");
+
+    // All resets to the unfiltered stream.
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Filter by folder" })).getByRole(
+        "button",
+        { name: "All" },
+      ),
+    );
+    expect(await screen.findByRole("link", { name: "Open pic_0" })).toBeDefined();
+    expect(lastItemsUrl(calls).includes("path_prefix")).toBe(false);
+  });
+
+  it("the chip row renders in loading, error, empty, and grid states", async () => {
+    // Loading + grid: the deferred items read keeps the row up while pending.
+    let resolveItems: ((res: Response) => void) | undefined;
+    fetchWith({
+      ...laneSeam(),
+      "/api/v1/items?library=1": () =>
+        new Promise<Response>((resolve) => {
+          resolveItems = resolve;
+        }),
+    });
+    const loadingView = renderCollection("1");
+    await waitFor(() => expect(resolveItems).toBeDefined());
+    expect(screen.getByRole("group", { name: "Filter by folder" })).toBeDefined();
+    resolveItems?.(jsonResponse(200, page(0, 50)));
+    expect(await screen.findByRole("link", { name: "Open pic_0" })).toBeDefined();
+    expect(screen.getByRole("group", { name: "Filter by folder" })).toBeDefined();
+    loadingView.unmount();
+
+    // Error: the canonical error renders and the row stays above it.
+    fetchWith({
+      ...laneSeam(),
+      "/api/v1/items?library=1": () =>
+        Promise.resolve(jsonResponse(500, { code: "internal", message: "boom" })),
+    });
+    const errorView = renderCollection("1");
+    expect(await screen.findByRole("alert")).toBeDefined();
+    const lane = screen.getByRole("group", { name: "Filter by folder" });
+    expect(within(lane).getByRole("button", { name: "All" })).toBeDefined();
+    errorView.unmount();
+
+    // Empty: the explicit empty state renders and the row stays above it.
+    fetchWith({
+      ...laneSeam(),
+      "/api/v1/items?library=1": () =>
+        Promise.resolve(jsonResponse(200, { items: [] })),
+    });
+    renderCollection("1");
+    expect(
+      await screen.findByText("No items in this collection."),
+    ).toBeDefined();
+    expect(screen.getByRole("group", { name: "Filter by folder" })).toBeDefined();
+  });
+});
+
 describe("Collection — image body (box 5.3)", () => {
   const PHOTOS = [
     item("itm_1_p1", "image", "2026/beach.jpg", doc({ dateTaken: "2026-07-04T12:21:05Z", width: 300, height: 200 })),
