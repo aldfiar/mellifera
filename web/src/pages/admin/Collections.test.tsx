@@ -273,9 +273,9 @@ describe("Collections — admin panel (group 6)", () => {
     expect((screen.getByPlaceholderText("TV") as HTMLInputElement).value).toBe("");
   });
 
-  it("edit overlay PATCHes {display_name, description} and re-fetches the table on success", async () => {
+  it("edit overlay PATCHes {display_name, description, restricted} and re-fetches the table on success", async () => {
     const libs = fakeLibs(2);
-    const patched: LibraryDTO = { ...libs[0], display_name: "Renamed", description: "New desc" };
+    const patched: LibraryDTO = { ...libs[0], display_name: "Renamed", description: "New desc", restricted: false };
     let listCalls = 0;
     const spy = vi.spyOn(apiModule, "apiRequest").mockImplementation(
       (async (path: string) => {
@@ -317,14 +317,93 @@ describe("Collections — admin panel (group 6)", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByText("Renamed")).toBeDefined();
 
-    // PATCH hit the right library with only the editable fields.
+    // PATCH hit the right library with only the editable fields — the admin
+    // surface always carries the Restricted switch, so the body includes it
+    // (an unrestricted echo seeds the switch off).
     expect(patchSpy).toHaveBeenCalledWith(1, {
       display_name: "Renamed",
       description: "New desc",
+      restricted: false,
     });
     // The list endpoint was re-fetched after the PATCH (["libraries"] invalidation).
     expect(listCalls).toBeGreaterThanOrEqual(2);
     expect(spy).toHaveBeenCalledTimes(listCalls);
+  });
+
+  // The Restricted switch (admin surface only): seeded from the library's
+  // echoed restricted state, feeds the PATCH body, and re-renders from the
+  // echoed state after the save (the table re-fetch's served rows — never
+  // the write's body).
+  it("restricted switch renders from the echo, feeds the PATCH body, and re-renders from the echoed state", async () => {
+    const restrictedLib: LibraryDTO = {
+      ...fakeLibs(1)[0],
+      restricted: true,
+    };
+    let listCalls = 0;
+    const listImplement = (async (path: string) => {
+      if (path === "/api/v1/libraries") {
+        listCalls += 1;
+        return {
+          items:
+            listCalls === 1
+              ? [restrictedLib]
+              : [{ ...restrictedLib, restricted: false }], // the served echo after the flip
+        };
+      }
+      throw new Error(`unexpected call ${path}`);
+    }) as typeof apiModule.apiRequest;
+    vi.spyOn(apiModule, "apiRequest").mockImplementation(listImplement);
+    mockSummary(() => 0, "");
+    const patchSpy = vi.spyOn(apiModule, "updateLibrary").mockImplementation(
+      async (_id: number) => ({ ...restrictedLib, restricted: false }),
+    );
+
+    const { container } = render(<Collections />, { wrapper: withClient(activeClient()) });
+    await screen.findByText("Library 1");
+
+    // Open the overlay: the switch renders ON from the echoed restricted: true.
+    fireEvent.click(
+      within(container.querySelector('tr[data-library-id="1"]') as HTMLElement).getByRole(
+        "button",
+        { name: "Edit" },
+      ),
+    );
+    const dialog = screen.getByRole("dialog");
+    const switchBtn = within(dialog).getByRole("switch", { name: /restricted/i });
+    expect(switchBtn.getAttribute("aria-checked")).toBe("true");
+    expect(within(switchBtn).getByText("on")).toBeDefined();
+    // The hint states the floor law: grants never lift the restricted floor.
+    expect(
+      within(dialog).getByText(
+        "Invisible to non-admin viewers; grants do not lift this floor.",
+      ),
+    ).toBeDefined();
+
+    // Flip OFF and save: the PATCH body carries the switch's state.
+    fireEvent.click(switchBtn);
+    expect(switchBtn.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await waitFor(() =>
+      expect(patchSpy).toHaveBeenCalledWith(1, {
+        display_name: "Library 1",
+        description: "First collection",
+        restricted: false,
+      }),
+    );
+
+    // Overlay closes; the table re-fetch serves the flipped echo. Reopening
+    // renders the switch OFF from THAT echo (never from the write's body).
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(
+      within(container.querySelector('tr[data-library-id="1"]') as HTMLElement).getByRole(
+        "button",
+        { name: "Edit" },
+      ),
+    );
+    const reopened = within(screen.getByRole("dialog")).getByRole("switch", {
+      name: /restricted/i,
+    });
+    expect(reopened.getAttribute("aria-checked")).toBe("false");
   });
 
   it("edit overlay surfaces the canonical 400 error inline and stays open (no auto-retry)", async () => {
@@ -418,6 +497,32 @@ describe("EditLibraryForm — the shared edit form (ui-management pass 3)", () =
       description: "First collection",
     });
     expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  // The Manage-sheet path (Collection.tsx embeds the form without
+  // showRestricted): no Restricted switch renders and the PATCH body stays
+  // exactly {display_name, description} — restricted is absent, so the
+  // server's COALESCE changes nothing.
+  it("renders no Restricted switch and omits restricted from the PATCH when showRestricted is unset", async () => {
+    const patchSpy = vi.spyOn(apiModule, "updateLibrary").mockResolvedValue(fakeLibs(1)[0]);
+    const onSaved = vi.fn();
+
+    render(
+      <EditLibraryForm
+        lib={{ ...fakeLibs(1)[0], restricted: true }}
+        onSaved={onSaved}
+      />,
+      { wrapper: withClient(freshClient()) },
+    );
+
+    expect(screen.queryByRole("switch", { name: /restricted/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(patchSpy).toHaveBeenCalledWith(1, {
+      display_name: "Library 1",
+      description: "First collection",
+    });
   });
 
   it("surfaces the canonical error inline and does NOT call onSaved (the host overlay stays open)", async () => {

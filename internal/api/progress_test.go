@@ -5,13 +5,17 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/mellifera/mellifera/internal/access"
+	"github.com/mellifera/mellifera/internal/identity"
+	"github.com/mellifera/mellifera/internal/scan"
 	"github.com/mellifera/mellifera/internal/store"
 )
 
@@ -330,6 +334,99 @@ func TestListProgressLimit(t *testing.T) {
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusBadRequest)
+		}
+	})
+}
+
+// TestProgressRestricted pins the progress surface's answer to the floor
+// (AC-5): a restricted library's items are the UNKNOWN family for every
+// non-admin caller — GET/PUT /progress/{item_id} 404 not_found and the write
+// path writes nothing — while the list window drops restricted rows even when
+// one is the newest row in the caller's own slot (filtered before the
+// window). The env admin's write stays 200 and lands in the legacy slot 0.
+// The non-admin leg rides the REAL resolution: a RoleClient principal over
+// the mounted routes resolves the live non-restricted set
+// (identity.ResolveDeviceViewer) — exactly the scope an unbound device
+// carries — not an injected shortcut.
+func TestProgressRestricted(t *testing.T) {
+	st := openAPIStore(t)
+	ctx := context.Background()
+	ident := identity.NewService(st, nil)
+	openLib := seedLibrary(t, st, "/media/progress-open")
+	restrictedLib := seedLibrary(t, st, "/media/progress-locked")
+	if _, err := st.DB().ExecContext(ctx, "UPDATE libraries SET restricted = 1 WHERE id = ?", restrictedLib); err != nil {
+		t.Fatalf("flip restricted: %v", err)
+	}
+	seedItem(t, st, openLib, "open", "O S01E01.mkv")
+	seedItem(t, st, restrictedLib, "locked", "R S01E01.mkv")
+
+	full := New(Deps{AdminToken: adminToken, Store: st, Scan: func(context.Context, int64) (scan.Result, error) {
+		return scan.Result{}, nil
+	}})
+	device := gatingRouter(Deps{AdminToken: adminToken, Store: st, Identity: ident}, RoleClient)
+
+	t.Run("restricted_item_is_unknown_family", func(t *testing.T) {
+		get := doRequest(t, device, http.MethodGet, "/api/v1/progress/itm_locked", "", adminToken)
+		defer get.Body.Close()
+		if get.StatusCode != http.StatusNotFound {
+			t.Fatalf("device GET restricted progress status = %d, want %d", get.StatusCode, http.StatusNotFound)
+		}
+		if eb := decodeError(t, get); eb.Error.Code != "not_found" {
+			t.Fatalf("device GET restricted error code = %q, want not_found", eb.Error.Code)
+		}
+		put := doRequest(t, device, http.MethodPut, "/api/v1/progress/itm_locked", `{"position_seconds": 30}`, adminToken)
+		defer put.Body.Close()
+		if put.StatusCode != http.StatusNotFound {
+			t.Fatalf("device PUT restricted progress status = %d, want %d", put.StatusCode, http.StatusNotFound)
+		}
+		// The refused write minted nothing: even the all-seeing read finds no
+		// row for the restricted item.
+		if _, err := st.GetProgress(ctx, "itm_locked", access.System()); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("restricted progress row after device PUT = %v, want wrapped sql.ErrNoRows (nothing written)", err)
+		}
+	})
+
+	t.Run("list_window_drops_restricted_rows", func(t *testing.T) {
+		ok := doRequest(t, device, http.MethodPut, "/api/v1/progress/itm_open", `{"position_seconds": 45}`, adminToken)
+		defer ok.Body.Close()
+		if ok.StatusCode != http.StatusOK {
+			t.Fatalf("device PUT open-item progress status = %d, want %d (the open library stays fully usable)", ok.StatusCode, http.StatusOK)
+		}
+		// A restricted-library row NEWER than the device's own slot-0 row: an
+		// unfiltered window would serve it first. The window dropping it
+		// proves the conjunct filtered before the limit filled.
+		if _, err := st.DB().ExecContext(ctx,
+			"INSERT INTO playback_progress (user_id, item_id, position_seconds, updated_at) VALUES (0, 'itm_locked', 99, '2027-01-01T00:00:00Z')"); err != nil {
+			t.Fatalf("seed restricted slot-0 row: %v", err)
+		}
+		list := doRequest(t, device, http.MethodGet, "/api/v1/progress?sort=recent", "", adminToken)
+		defer list.Body.Close()
+		if list.StatusCode != http.StatusOK {
+			t.Fatalf("device list status = %d, want %d", list.StatusCode, http.StatusOK)
+		}
+		var lr progressListResponse
+		if err := json.NewDecoder(list.Body).Decode(&lr); err != nil {
+			t.Fatalf("decode progressListResponse: %v", err)
+		}
+		if len(lr.Items) != 1 || lr.Items[0].ItemID != "itm_open" {
+			t.Fatalf("device list = %+v, want exactly [itm_open] (the restricted row stays out)", lr.Items)
+		}
+	})
+
+	t.Run("admin_write_stays_200_in_slot_zero", func(t *testing.T) {
+		put := doRequest(t, full, http.MethodPut, "/api/v1/progress/itm_locked", `{"position_seconds": 77}`, adminToken)
+		defer put.Body.Close()
+		if put.StatusCode != http.StatusOK {
+			t.Fatalf("admin PUT restricted progress status = %d, want %d (admin keeps the see-all write)", put.StatusCode, http.StatusOK)
+		}
+		var pos int64
+		err := st.DB().QueryRowContext(ctx,
+			"SELECT position_seconds FROM playback_progress WHERE user_id = 0 AND item_id = 'itm_locked'").Scan(&pos)
+		if err != nil {
+			t.Fatalf("read admin's slot-0 row: %v", err)
+		}
+		if pos != 77 {
+			t.Fatalf("admin's slot-0 row position = %d, want 77 (the legacy slot, not a per-user one)", pos)
 		}
 	})
 }

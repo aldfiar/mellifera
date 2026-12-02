@@ -209,6 +209,8 @@ definitions:
         type: array
       library_id:
         type: integer
+      restricted_floor:
+        type: boolean
       user_id:
         type: integer
       visible:
@@ -567,6 +569,8 @@ definitions:
         type: string
       naming_group_style:
         type: string
+      restricted:
+        type: boolean
       root_path:
         type: string
       streams_enabled:
@@ -1112,6 +1116,8 @@ definitions:
         items:
           type: string
         type: array
+      restricted:
+        type: boolean
       root_path:
         type: string
       streams_enabled:
@@ -2401,7 +2407,7 @@ paths:
       responses:
         "200":
           description: 'the resolved grant: visible flag, granting groups with positions,
-            the full visible set, chain mutes'
+            the restricted-floor marker, the full visible set, chain mutes'
           schema:
             $ref: '#/definitions/api.adminVisibilityExplain'
         "400":
@@ -3301,6 +3307,11 @@ paths:
         name: id
         required: true
         type: integer
+      - description: folder depth (default 1; non-integer or negative falls back to
+          1; capped at 5)
+        in: query
+        name: depth
+        type: integer
       responses:
         "200":
           description: OK
@@ -3318,7 +3329,7 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/api.errorBody'
-      summary: Depth-1 folder prefixes and item counts for a library
+      summary: Folder prefixes and item counts for a library
       tags:
       - libraries
   /libraries/{id}/refresh:

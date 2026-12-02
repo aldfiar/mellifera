@@ -430,7 +430,10 @@ func claimAndIngest(t *testing.T, r *Relay, result relay.RelayResult, stop <-cha
 				t.Errorf("search job identity: purpose=%q row=%q plugin=%q", job.Purpose, job.RowID, job.PluginID)
 				return
 			}
-			if err := r.Ingest(context.Background(), job.ID, "test-principal", result); err != nil {
+			// The ingest rides the System-viewer carrier — the api result
+			// handler's viewerFor stash posture (the bare context's zero
+			// Viewer fails closed at the 11.2 re-check).
+			if err := r.Ingest(access.WithViewer(context.Background(), access.System()), job.ID, "test-principal", result); err != nil {
 				t.Errorf("relay ingest: %v", err)
 			}
 			return
@@ -864,7 +867,10 @@ func TestSearchRelayPlanCarriesResolvedSecrets(t *testing.T) {
 					t.Errorf("plan url = %q, want fully substituted %q (server-authored, no placeholder)", job.Plan[0].URL, want)
 					return
 				}
-				if err := r.Ingest(context.Background(), job.ID, "test-principal", relay.RelayResult{
+				// The ingest rides the System-viewer carrier — the api result
+				// handler's viewerFor stash posture (the bare context's zero
+				// Viewer fails closed at the 11.2 re-check).
+				if err := r.Ingest(access.WithViewer(context.Background(), access.System()), job.ID, "test-principal", relay.RelayResult{
 					HTTPStatus: 200,
 					Headers:    map[string]string{"Content-Type": "application/json"},
 					Body:       []byte(`[]`),

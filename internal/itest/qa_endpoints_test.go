@@ -4,7 +4,7 @@
 // QA3 (AC-3/AC-4/AC-5, independent re-derivation) — the two endpoint failure
 // modes the coder's tests structurally CANNOT catch:
 //  1. INV4 library wire key set is EXACTLY {id, module_id, root_path,
-//     display_name, description}: the coder decodes into a struct that
+//     display_name, description, restricted}: the coder decodes into a struct that
 //     silently ignores extra fields, so a `created_at` leak (an INV4 breach)
 //     would pass. Decoding into map[string]any and comparing the KEY SET
 //     catches it on BOTH the create response and the list response.
@@ -82,13 +82,15 @@ func qa3Req(method, target, body string) *http.Request {
 // per-library packaging gate + PATCH field) joined the wire contract the
 // same way, as did the spec'd `naming_group_style`/`naming_element_name`
 // pair (display-naming 3.2, the per-library naming options the PATCH
-// validates).
+// validates) and the spec'd `restricted` flag (adult-gate-rebase, the
+// per-library adult floor the PATCH toggles).
 func TestQA_LibraryWireKeySet_INV4(t *testing.T) {
 	h, _ := qa3Handler(t)
 	wantKeys := map[string]bool{
 		"id": true, "module_id": true, "root_path": true, "display_name": true,
 		"description": true, "streams_enabled": true,
 		"naming_group_style": true, "naming_element_name": true,
+		"restricted": true,
 	}
 
 	checkKeys := func(label string, obj map[string]any) {

@@ -11,6 +11,8 @@ import (
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/mellifera/mellifera/internal/access"
 )
 
 // The scoping admin handlers (l6-accounts 9.3): the device-to-user bind,
@@ -207,13 +209,16 @@ type adminVisibilityGroup struct {
 // adminVisibilityExplain is the explain answer (the accounts spec's
 // "silent-nothing antidote"): whether the named user's RESOLVED viewer sees
 // the named library, WHICH groups grant it (with their positions — the
-// spec's "carrying groups with positions"), the full resolved visible set,
+// spec's "carrying groups with positions"), the restricted-floor marker
+// (the library row exists but is restricted — the reason an invisible
+// library is invisible despite live grants), the full resolved visible set,
 // and the resolved chain mutes. All unexported (the 12-export cap, D4).
 type adminVisibilityExplain struct {
 	UserID            int64                  `json:"user_id"`
 	LibraryID         int64                  `json:"library_id"`
 	Visible           bool                   `json:"visible"`
 	GrantingGroups    []adminVisibilityGroup `json:"granting_groups"`
+	RestrictedFloor   bool                   `json:"restricted_floor"`
 	VisibleLibraryIDs []int64                `json:"visible_library_ids"`
 	ChainMutes        map[string]bool        `json:"chain_mutes"`
 }
@@ -229,11 +234,16 @@ type adminVisibilityExplain struct {
 // reports visible:false with an empty grant list, exactly like an uncarried
 // library: ResolveViewer's live intersection cannot distinguish a deleted
 // row from an uncarried grant (design D5's orphan-tolerant law), and the
-// explain must mirror the viewer's truth, never a second source. The grant
-// facts walk the user's groups (identity.UserGroups × GroupCollections —
-// stored rows) and are reported only when the library survived that live
-// intersection (in the resolved visible set), so an orphaned grant row never
-// reads as a granting group.
+// explain must mirror the viewer's truth, never a second source.
+//
+// The grant facts walk the user's groups (identity.UserGroups ×
+// GroupCollections — stored rows) and run whenever the library ROW exists,
+// visible or not: the restricted floor hides a library from the resolved
+// set without touching its grant rows, so a granted-but-restricted library
+// must name its carrying groups plus the restricted_floor marker — never
+// the false "no group carries it" answer. Only an orphaned grant (library
+// row gone) skips the walk, so a dead grant row never reads as a granting
+// group.
 //
 // @Summary     Explain a user's visibility over a library
 // @Tags        admin
@@ -241,7 +251,7 @@ type adminVisibilityExplain struct {
 // @Router      /admin/visibility-explain [get]
 // @Param       user_id    query int true "user id"
 // @Param       library_id query int true "library id"
-// @Success     200 {object} adminVisibilityExplain "the resolved grant: visible flag, granting groups with positions, the full visible set, chain mutes"
+// @Success     200 {object} adminVisibilityExplain "the resolved grant: visible flag, granting groups with positions, the restricted-floor marker, the full visible set, chain mutes"
 // @Failure     400 {object} errorBody "missing or non-integer user_id/library_id"
 // @Failure     401 {object} errorBody
 // @Failure     403 {object} errorBody
@@ -298,11 +308,23 @@ func (a *app) adminVisibilityExplainGet(w http.ResponseWriter, r *http.Request) 
 		out.ChainMutes[id] = muted
 	}
 	if !visible {
-		// Invisible: no group carries it at the live intersection (or the
-		// user is admin — see-all is reported by the flag and the full set,
-		// not a synthetic grant). The grant walk is pointless; answer now.
-		writeJSON(w, http.StatusOK, out)
-		return
+		// Invisible: the grant walk still answers WHEN the library row
+		// exists — the restricted floor hides a library from the resolved
+		// set without touching its grant rows, so the walk names the
+		// carrying groups plus the restricted-floor marker. The row is
+		// read past the floor with the Admin viewer: existence and the
+		// restricted flag are store truth, not visibility. An orphaned
+		// grant (row gone) keeps the empty facts — no walk, no marker.
+		lib, err := a.deps.Store.GetLibrary(r.Context(), libID, access.Admin())
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				writeJSON(w, http.StatusOK, out)
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error(), true)
+			return
+		}
+		out.RestrictedFloor = lib.Restricted
 	}
 	groups, err := idsvc.UserGroups(r.Context(), u.ID)
 	if err != nil {

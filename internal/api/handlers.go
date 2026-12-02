@@ -62,6 +62,7 @@ type updateLibraryRequest struct {
 	DisplayName       *string   `json:"display_name"`
 	Description       *string   `json:"description"`
 	StreamsEnabled    *bool     `json:"streams_enabled"`
+	Restricted        *bool     `json:"restricted"`
 	RootPath          *string   `json:"root_path"`
 	ModuleID          *string   `json:"module_id"`
 	Parsers           *[]string `json:"parsers"`
@@ -79,6 +80,7 @@ type libraryDTO struct {
 	DisplayName       string              `json:"display_name"`
 	Description       string              `json:"description"`
 	StreamsEnabled    bool                `json:"streams_enabled"`
+	Restricted        bool                `json:"restricted"`
 	NamingGroupStyle  string              `json:"naming_group_style"`
 	NamingElementName string              `json:"naming_element_name"`
 	Module            *ModulePresentation `json:"module,omitempty"`
@@ -373,7 +375,8 @@ func (a *app) createLibrary(w http.ResponseWriter, r *http.Request) {
 		RootPath:       req.RootPath,
 		DisplayName:    req.DisplayName,
 		Description:    req.Description,
-		StreamsEnabled: true, // the column default (D-8): a new library packages
+		StreamsEnabled: true,  // the column default (D-8): a new library packages
+		Restricted:     false, // the column default: only PATCH flips the flag
 	})
 }
 
@@ -437,7 +440,7 @@ func (a *app) patchLibrary(w http.ResponseWriter, r *http.Request) {
 			"naming_element_name's {...} groups must each be exactly {title}, {season}, or {episode}", false)
 		return
 	}
-	lib, err := a.deps.Store.UpdateLibrary(r.Context(), id, req.DisplayName, req.Description, req.StreamsEnabled, req.NamingGroupStyle, req.NamingElementName)
+	lib, err := a.deps.Store.UpdateLibrary(r.Context(), id, req.DisplayName, req.Description, req.StreamsEnabled, req.Restricted, req.NamingGroupStyle, req.NamingElementName)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "not_found", "library "+chi.URLParam(r, "id")+" not found", false)
@@ -1769,6 +1772,7 @@ func toLibraryDTO(l store.Library) libraryDTO {
 		DisplayName:       l.DisplayName,
 		Description:       l.Description,
 		StreamsEnabled:    l.StreamsEnabled,
+		Restricted:        l.Restricted,
 		NamingGroupStyle:  l.NamingGroupStyle,
 		NamingElementName: l.NamingElementName,
 	}

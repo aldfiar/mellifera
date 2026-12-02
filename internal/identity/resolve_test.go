@@ -308,3 +308,212 @@ func TestResolveViewerMuteWins(t *testing.T) {
 		}
 	})
 }
+
+// TestResolveViewerRestrictedFloor covers the visibility floor joint: the
+// restricted term rides the libraries JOIN, so a granted library that flips
+// restricted vanishes from the union exactly like an orphaned grant — while
+// its group row survives, keeping the mute merge alive — and the admin
+// short-circuit never reaches the query at all.
+func TestResolveViewerRestrictedFloor(t *testing.T) {
+	ctx := context.Background()
+
+	// mustRestrict flips the column directly: the store gains its toggle
+	// writer only at the PATCH task, and the floor's truth is the stored
+	// value, not the write path.
+	mustRestrict := func(t *testing.T, st *store.Store, id int64) {
+		t.Helper()
+		if _, err := st.DB().ExecContext(ctx,
+			`UPDATE libraries SET restricted = 1 WHERE id = ?`, id); err != nil {
+			t.Fatalf("restrict library %d: %v", id, err)
+		}
+	}
+
+	t.Run("granted_then_restricted_vanishes", func(t *testing.T) {
+		s, st, uid := openResolveFixture(t, "alia")
+		l1 := mustCreateLibrary(t, st, "/lib/open")
+		l2 := mustCreateLibrary(t, st, "/lib/floored")
+		if _, err := s.CreateGroup(ctx, "Main"); err != nil {
+			t.Fatalf("CreateGroup Main: %v", err)
+		}
+		if err := s.AddCollection(ctx, "Main", l1, 0); err != nil {
+			t.Fatalf("AddCollection l1: %v", err)
+		}
+		if err := s.AddCollection(ctx, "Main", l2, 1); err != nil {
+			t.Fatalf("AddCollection l2: %v", err)
+		}
+		if err := s.AddUser(ctx, "Main", "alia"); err != nil {
+			t.Fatalf("AddUser: %v", err)
+		}
+
+		v, err := s.ResolveViewer(ctx, uid, false)
+		if err != nil {
+			t.Fatalf("ResolveViewer (pre-floor): %v", err)
+		}
+		if !slices.Equal(v.VisibleLibraryIDs, []int64{l1, l2}) {
+			t.Fatalf("VisibleLibraryIDs = %v, want both [%d %d] before the flip", v.VisibleLibraryIDs, l1, l2)
+		}
+
+		mustRestrict(t, st, l2)
+		v, err = s.ResolveViewer(ctx, uid, false)
+		if err != nil {
+			t.Fatalf("ResolveViewer (post-floor): %v", err)
+		}
+		if !slices.Equal(v.VisibleLibraryIDs, []int64{l1}) {
+			t.Fatalf("VisibleLibraryIDs = %v, want only the open library [%d] after the flip", v.VisibleLibraryIDs, l1)
+		}
+	})
+
+	t.Run("mutes_still_merge_through_floored_grants", func(t *testing.T) {
+		s, st, uid := openResolveFixture(t, "alia")
+		l1 := mustCreateLibrary(t, st, "/lib/floored")
+		if _, err := s.CreateGroup(ctx, "Main"); err != nil {
+			t.Fatalf("CreateGroup Main: %v", err)
+		}
+		if err := s.SetGroupDoc(ctx, "Main", `{"mutes":{"srcX":true}}`, 1); err != nil {
+			t.Fatalf("SetGroupDoc: %v", err)
+		}
+		if err := s.AddCollection(ctx, "Main", l1, 0); err != nil {
+			t.Fatalf("AddCollection: %v", err)
+		}
+		if err := s.AddUser(ctx, "Main", "alia"); err != nil {
+			t.Fatalf("AddUser: %v", err)
+		}
+		mustRestrict(t, st, l1)
+
+		v, err := s.ResolveViewer(ctx, uid, false)
+		if err != nil {
+			t.Fatalf("ResolveViewer (sole grant floored): %v", err)
+		}
+		// The group's ONLY grant is floored — it must behave like a group
+		// with only orphaned grants: empty union, mutes intact.
+		if !v.ChainMutes["srcX"] {
+			t.Fatalf("ChainMutes = %v, want srcX (the floored grant's group still merges)", v.ChainMutes)
+		}
+		if len(v.VisibleLibraryIDs) != 0 || v.UserID != uid || v.Admin {
+			t.Fatalf("viewer = %+v, want empty visible set with UserID %d carried", v, uid)
+		}
+	})
+
+	t.Run("orphaned_grant_law_unchanged", func(t *testing.T) {
+		s, st, uid := openResolveFixture(t, "alia")
+		l1 := mustCreateLibrary(t, st, "/lib/live")
+		if _, err := s.CreateGroup(ctx, "Main"); err != nil {
+			t.Fatalf("CreateGroup Main: %v", err)
+		}
+		if err := s.AddCollection(ctx, "Main", 99999, 0); err != nil {
+			t.Fatalf("AddCollection orphan: %v", err)
+		}
+		if err := s.AddCollection(ctx, "Main", l1, 1); err != nil {
+			t.Fatalf("AddCollection live: %v", err)
+		}
+		if err := s.AddUser(ctx, "Main", "alia"); err != nil {
+			t.Fatalf("AddUser: %v", err)
+		}
+
+		v, err := s.ResolveViewer(ctx, uid, false)
+		if err != nil {
+			t.Fatalf("ResolveViewer (orphan present): %v", err)
+		}
+		if !slices.Equal(v.VisibleLibraryIDs, []int64{l1}) {
+			t.Fatalf("VisibleLibraryIDs = %v, want only the live library [%d], no error", v.VisibleLibraryIDs, l1)
+		}
+	})
+
+	t.Run("admin_short_circuit_returns_admin", func(t *testing.T) {
+		s, st, uid := openResolveFixture(t, "alia")
+		l1 := mustCreateLibrary(t, st, "/lib/floored")
+		if _, err := s.CreateGroup(ctx, "Main"); err != nil {
+			t.Fatalf("CreateGroup Main: %v", err)
+		}
+		if err := s.AddCollection(ctx, "Main", l1, 0); err != nil {
+			t.Fatalf("AddCollection: %v", err)
+		}
+		if err := s.AddUser(ctx, "Main", "alia"); err != nil {
+			t.Fatalf("AddUser: %v", err)
+		}
+		mustRestrict(t, st, l1)
+
+		v, err := s.ResolveViewer(ctx, uid, true)
+		if err != nil {
+			t.Fatalf("ResolveViewer(admin): %v", err)
+		}
+		if !v.Admin || v.UserID != 0 || len(v.VisibleLibraryIDs) != 0 || len(v.ChainMutes) != 0 {
+			t.Fatalf("ResolveViewer(admin) = %+v, want the all-seeing Admin viewer untouched by the floor", v)
+		}
+	})
+}
+
+// TestResolveDeviceViewer covers the legacy-device clause joint: the
+// resolved set is exactly the live non-restricted libraries, a restricted
+// flip drops out at the next resolution, a library-free server resolves the
+// fail-closed empty set, and a broken resolution errors whole for the
+// caller to fail closed on (the zero Viewer).
+func TestResolveDeviceViewer(t *testing.T) {
+	ctx := context.Background()
+
+	mustRestrict := func(t *testing.T, st *store.Store, id int64) {
+		t.Helper()
+		if _, err := st.DB().ExecContext(ctx,
+			`UPDATE libraries SET restricted = 1 WHERE id = ?`, id); err != nil {
+			t.Fatalf("restrict library %d: %v", id, err)
+		}
+	}
+
+	t.Run("set_is_the_live_non_restricted_libraries", func(t *testing.T) {
+		s, st, _ := openResolveFixture(t, "alia")
+		l1 := mustCreateLibrary(t, st, "/lib/one")
+		l2 := mustCreateLibrary(t, st, "/lib/two")
+		l3 := mustCreateLibrary(t, st, "/lib/floored")
+		mustRestrict(t, st, l3)
+
+		v, err := s.ResolveDeviceViewer(ctx)
+		if err != nil {
+			t.Fatalf("ResolveDeviceViewer: %v", err)
+		}
+		if v.Admin || v.UserID != 0 {
+			t.Fatalf("device viewer = %+v, want unprivileged slot 0", v)
+		}
+		if !slices.Equal(v.VisibleLibraryIDs, []int64{l1, l2}) {
+			t.Fatalf("VisibleLibraryIDs = %v, want exactly the open libraries [%d %d]", v.VisibleLibraryIDs, l1, l2)
+		}
+
+		// The set is LIVE per resolution: the flip mid-life drops the
+		// library from the next unbound-device request.
+		mustRestrict(t, st, l2)
+		v, err = s.ResolveDeviceViewer(ctx)
+		if err != nil {
+			t.Fatalf("ResolveDeviceViewer (post-flip): %v", err)
+		}
+		if !slices.Equal(v.VisibleLibraryIDs, []int64{l1}) {
+			t.Fatalf("post-flip VisibleLibraryIDs = %v, want only [%d]", v.VisibleLibraryIDs, l1)
+		}
+	})
+
+	t.Run("library_free_server_fails_closed_empty", func(t *testing.T) {
+		s, _, _ := openResolveFixture(t, "alia")
+
+		v, err := s.ResolveDeviceViewer(ctx)
+		if err != nil {
+			t.Fatalf("ResolveDeviceViewer (no libraries): %v", err)
+		}
+		if v.Admin || v.UserID != 0 || len(v.VisibleLibraryIDs) != 0 || len(v.ChainMutes) != 0 {
+			t.Fatalf("device viewer = %+v, want the empty-set fail-closed scope", v)
+		}
+	})
+
+	t.Run("resolution_error_fails_closed", func(t *testing.T) {
+		s, st, _ := openResolveFixture(t, "alia")
+		mustCreateLibrary(t, st, "/lib/doomed")
+		if err := st.DB().Close(); err != nil {
+			t.Fatalf("close store db: %v", err)
+		}
+
+		v, err := s.ResolveDeviceViewer(ctx)
+		if err == nil {
+			t.Fatal("ResolveDeviceViewer over a closed db = nil error, want the resolution error")
+		}
+		if v.Admin || v.UserID != 0 || v.VisibleLibraryIDs != nil || v.ChainMutes != nil {
+			t.Fatalf("error-path viewer = %+v, want the zero Viewer (fail closed)", v)
+		}
+	})
+}

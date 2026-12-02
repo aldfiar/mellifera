@@ -639,16 +639,14 @@ func TestAccountsACMatrix(t *testing.T) {
 		qaAcctBindDevice(t, j, boundCode, userU)
 
 		// THE CLAIM SEQUENCE — every step's outcome asserted on the wire AND
-		// on the direct store read:
+		// on the direct store read. Search jobs are Admin-scope-only: the
+		// claim conjunct grants no library-less jobs to non-admin claimants,
+		// and a non-Admin claimant's pool is exactly its visible set.
 		//
-		//  1. scoped (zero grants) → ONLY the 0-job (library_id = 0), though
-		//     it is the pool's NEWEST row — the empty-set narrowing is
-		//     structurally narrower, never the empty clause.
-		descZ := acMatrixClaim(t, j, sessionZ, http.StatusOK)
-		if descZ.Purpose != "search" {
-			t.Fatalf("scoped claim purpose = %q, want search (the only 0-job; library-backed rows must never cross)", descZ.Purpose)
-		}
-		acMatrixAssertClaimRow(t, db, descZ.ID, "search", 0, acMatrixHash(sessionZ), "scoped claim")
+		//  1. scoped (zero grants) → 204 while ALL THREE rows pend — the
+		//     empty set fails closed to 1=0 (nothing claimable, never the
+		//     old 0-job handout) and the search job is Admin-scope-only.
+		acMatrixClaim(t, j, sessionZ, http.StatusNoContent)
 		// 2. the grant-carrying session → its OWN library's enrich job — the
 		//    invisible libB job skipped even if it is the older row.
 		descU := acMatrixClaim(t, j, sessionU, http.StatusOK)
@@ -659,10 +657,10 @@ func TestAccountsACMatrix(t *testing.T) {
 		// 3. the bound device (rides U's grants {A}) → only libB remains and
 		//    it is invisible → nothing claimable (204).
 		acMatrixClaim(t, j, boundTok, http.StatusNoContent)
-		// 4. the scoped user again → library-backed-only pool under the
-		//    library_id = 0 conjunct → nothing claimable (204).
+		// 4. the scoped user again → still nothing claimable (204): the
+		//    empty-set conjunct and the Admin-only search job both hold.
 		acMatrixClaim(t, j, sessionZ, http.StatusNoContent)
-		// 5. the unbound device (see-all) → the parked invisible job IS
+		// 5. the unbound device (its resolved set carries libB) → the parked job IS
 		//    handed out — it remains claimable by principals whose visible
 		//    set carries that library.
 		descDev := acMatrixClaim(t, j, unboundTok, http.StatusOK)
@@ -670,13 +668,18 @@ func TestAccountsACMatrix(t *testing.T) {
 			t.Fatalf("unbound claim purpose = %q, want enrich", descDev.Purpose)
 		}
 		acMatrixAssertClaimRow(t, db, descDev.ID, "enrich", j.libB, acMatrixHash(unboundTok), "unbound claim")
-		// 6. the env-admin → the pool is empty → nothing claimable (204).
-		acMatrixClaim(t, j, j.admin, http.StatusNoContent)
+		// 6. the env-admin → the parked SEARCH job finally hands out — the
+		//    search job's Admin-scope-only law: it waited for an Admin-scope claimant.
+		descAdmin := acMatrixClaim(t, j, j.admin, http.StatusOK)
+		if descAdmin.Purpose != "search" {
+			t.Fatalf("admin claim purpose = %q, want search (the only remaining row)", descAdmin.Purpose)
+		}
+		acMatrixAssertClaimRow(t, db, descAdmin.ID, "search", 0, acMatrixHash(j.admin), "admin claim")
 
 		// FINAL STOCK: three rows, each claimed by exactly the principal that
 		// was handed it (the SHA-256 bearer hash — the same credential the
 		// result route re-derives), none done, none pending.
-		acMatrixAssertClaimRow(t, db, descZ.ID, "search", 0, acMatrixHash(sessionZ), "final stock (search)")
+		acMatrixAssertClaimRow(t, db, descAdmin.ID, "search", 0, acMatrixHash(j.admin), "final stock (search)")
 		acMatrixAssertClaimRow(t, db, descU.ID, "enrich", j.libA, acMatrixHash(sessionU), "final stock (libA)")
 		acMatrixAssertClaimRow(t, db, descDev.ID, "enrich", j.libB, acMatrixHash(unboundTok), "final stock (libB)")
 	})

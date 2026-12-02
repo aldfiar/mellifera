@@ -129,6 +129,90 @@ func TestLibraryListDescription(t *testing.T) {
 	}
 }
 
+// TestLibraryDTORestricted covers the restricted flag's echo law on the
+// library DTO: GET /libraries and GET /libraries/{id} report whatever the
+// row holds, and POST /libraries always answers restricted false — creation
+// never sets the flag (PATCH is the only writer).
+func TestLibraryDTORestricted(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("list_and_detail_echo_the_row", func(t *testing.T) {
+		h, st := newLibraryAPI(t)
+		restrictedID, err := st.CreateLibrary(ctx, "tv", "/media/restricted-echo", "TV")
+		if err != nil {
+			t.Fatalf("CreateLibrary: %v", err)
+		}
+		openID, err := st.CreateLibrary(ctx, "film", "/media/open-echo", "Film")
+		if err != nil {
+			t.Fatalf("CreateLibrary: %v", err)
+		}
+		// Flip the flag at the row level: the store's read law is to scan and
+		// report whatever the column holds — nothing here parses or reinterprets it.
+		if _, err := st.DB().ExecContext(ctx, "UPDATE libraries SET restricted = 1 WHERE id = ?", restrictedID); err != nil {
+			t.Fatalf("UPDATE restricted: %v", err)
+		}
+
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+		}
+		var lr librariesResponse
+		if err := json.NewDecoder(resp.Body).Decode(&lr); err != nil {
+			t.Fatalf("decode librariesResponse: %v", err)
+		}
+		byID := map[int64]bool{}
+		for _, l := range lr.Items {
+			byID[l.ID] = l.Restricted
+		}
+		if !byID[restrictedID] {
+			t.Fatalf("listed restricted library ID %d = false, want true", restrictedID)
+		}
+		if byID[openID] {
+			t.Fatalf("listed open library ID %d = true, want false", openID)
+		}
+
+		for id, want := range map[int64]bool{restrictedID: true, openID: false} {
+			resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(id), "", adminToken)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("detail status = %d, want %d", resp.StatusCode, http.StatusOK)
+			}
+			var dto libraryDTO
+			if err := json.NewDecoder(resp.Body).Decode(&dto); err != nil {
+				t.Fatalf("decode libraryDTO: %v", err)
+			}
+			resp.Body.Close()
+			if dto.Restricted != want {
+				t.Fatalf("detail restricted for library %d = %t, want %t", id, dto.Restricted, want)
+			}
+		}
+	})
+
+	t.Run("create_defaults_false", func(t *testing.T) {
+		h, st := newLibraryAPI(t)
+		body := `{"module_id":"tv","root_path":"/media/restricted-create","display_name":"TV"}`
+		resp := doRequest(t, h, http.MethodPost, "/api/v1/libraries", body, adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusCreated)
+		}
+		var dto libraryDTO
+		if err := json.NewDecoder(resp.Body).Decode(&dto); err != nil {
+			t.Fatalf("decode libraryDTO: %v", err)
+		}
+		if dto.Restricted {
+			t.Fatalf("created DTO restricted = true, want false (creation never sets the flag)")
+		}
+		lib, err := st.GetLibrary(ctx, dto.ID, access.System())
+		if err != nil {
+			t.Fatalf("GetLibrary: %v", err)
+		}
+		if lib.Restricted {
+			t.Fatalf("persisted restricted = true, want false (column DEFAULT 0)")
+		}
+	})
+}
+
 // TestLibraryPatchUpdate covers PATCH /api/v1/libraries/{id}: present fields
 // update the row, the response is 200 with the updated DTO, and a following
 // GET /libraries reflects both fields (web-ui-phase-3 1.3).
@@ -183,6 +267,78 @@ func TestLibraryPatchUpdate(t *testing.T) {
 			t.Fatalf("partial PATCH changed absent field: %+v", lr)
 		}
 	})
+}
+
+// TestLibraryPatchRestricted covers the restricted floor's PATCH law: true
+// sets the flag, an ABSENT field leaves it (the COALESCE treats absence as
+// "no write" — never a reset to the column default), false clears it; the
+// PATCH response and a following GET both echo the final value. The route
+// sits in the admin group, so no non-admin leg exists to test here.
+func TestLibraryPatchRestricted(t *testing.T) {
+	h, st := newLibraryAPI(t)
+	id, err := st.CreateLibrary(context.Background(), "film", "/media/restricted-patch", "Restricted Patch")
+	if err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	path := "/api/v1/libraries/" + itoa64(id)
+	getRestricted := func() bool {
+		t.Helper()
+		resp := doRequest(t, h, http.MethodGet, path, "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET status = %d, want %d", resp.StatusCode, http.StatusOK)
+		}
+		var dto libraryDTO
+		if err := json.NewDecoder(resp.Body).Decode(&dto); err != nil {
+			t.Fatalf("decode libraryDTO: %v", err)
+		}
+		return dto.Restricted
+	}
+
+	patchRestricted := func(body string) libraryDTO {
+		t.Helper()
+		resp := doRequest(t, h, http.MethodPatch, path, body, adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("PATCH %s status = %d, want %d", body, resp.StatusCode, http.StatusOK)
+		}
+		var dto libraryDTO
+		if err := json.NewDecoder(resp.Body).Decode(&dto); err != nil {
+			t.Fatalf("decode libraryDTO: %v", err)
+		}
+		return dto
+	}
+
+	if dto := patchRestricted(`{"restricted":true}`); !dto.Restricted {
+		t.Fatalf("PATCH restricted:true echoed %t, want true", dto.Restricted)
+	}
+	if got := getRestricted(); !got {
+		t.Fatalf("GET after restricted:true = %t, want true", got)
+	}
+
+	// Absence is idempotent: an empty body writes nothing, the flag survives.
+	if dto := patchRestricted(`{}`); !dto.Restricted {
+		t.Fatalf("PATCH {} echoed restricted %t, want true (absence never resets)", dto.Restricted)
+	}
+	if got := getRestricted(); !got {
+		t.Fatalf("GET after absent-field PATCH = %t, want true", got)
+	}
+
+	if dto := patchRestricted(`{"restricted":false}`); dto.Restricted {
+		t.Fatalf("PATCH restricted:false echoed %t, want false", dto.Restricted)
+	}
+	if got := getRestricted(); got {
+		t.Fatalf("GET after restricted:false = %t, want false", got)
+	}
+
+	// The store row agrees with the wire (the DTO is not a translation).
+	lib, err := st.GetLibrary(context.Background(), id, access.System())
+	if err != nil {
+		t.Fatalf("GetLibrary: %v", err)
+	}
+	if lib.Restricted {
+		t.Fatalf("persisted restricted = true, want false after the clearing PATCH")
+	}
 }
 
 // TestLibraryPatchImmutable covers the identity guard: root_path/module_id in

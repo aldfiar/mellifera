@@ -51,13 +51,15 @@ func visibleWhere(v access.Viewer, col string) (clause string, args []any) {
 //     detect "no conjuncts at all" from the empty result — the SQL then
 //     stays byte-identical to pre-accounts (the runtime-legacy law; zero-user
 //     mode included).
-//   - SEE-ALL viewer (Admin true — System, Admin, LegacyDevice) → ("", nil):
-//     ALL slots and ALL libraries. The learning and boot-backfill paths read
-//     across slots by design (global through System).
-//   - USER-scope viewer (and the zero Viewer, whose UserID 0 IS the legacy
-//     single-profile slot) → ("col = ?", [v.UserID]): OWN slot only —
-//     another user's rows never surface, and rows in no-longer-granted
-//     libraries never leak existence (hidden ≡ absent).
+//   - SEE-ALL viewer (Admin true — System and Admin are its ONLY carriers) →
+//     ("", nil): ALL slots and ALL libraries. The learning and boot-backfill
+//     paths read across slots by design (global through System).
+//   - SET-SCOPED viewer (User scope, LegacyDevice scope, and the zero
+//     Viewer, whose UserID 0 IS the legacy single-profile slot) →
+//     ("col = ?", [v.UserID]): OWN slot only — a device's reads land in the
+//     legacy slot narrowed to its resolved set, another user's rows never
+//     surface, and rows in no-longer-granted libraries never leak existence
+//     (hidden ≡ absent).
 //   - The write side keys the same way: ledger writes (PutProgress,
 //     InsertWatched, DeleteWatched) target (v.UserID, item_id), so each
 //     user's row is independent and legacy viewers land in the user_id=0

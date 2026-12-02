@@ -65,18 +65,21 @@ func TestViewerConstructors(t *testing.T) {
 	})
 
 	t.Run("LegacyDevice", func(t *testing.T) {
-		// Admin=true is the deliberate discriminator: LegacyDevice must never
-		// collapse to the zero Viewer — the fail-closed law would then hide
-		// everything from unbound devices, not just scope them.
-		v := LegacyDevice()
-		if !v.Admin {
-			t.Fatal("LegacyDevice().Admin = false, want true (see-all posture)")
+		// Admin=false is the deliberate discriminator: LegacyDevice sees
+		// exactly the set its caller resolves — an empty set fails closed,
+		// never see-all.
+		v := LegacyDevice(ids)
+		if v.Admin {
+			t.Fatal("LegacyDevice(…).Admin = true, want false (set-scoped principal)")
 		}
 		if v.UserID != 0 {
-			t.Fatalf("LegacyDevice().UserID = %d, want 0", v.UserID)
+			t.Fatalf("LegacyDevice(…).UserID = %d, want 0 (legacy slot)", v.UserID)
 		}
-		if len(v.VisibleLibraryIDs) != 0 || len(v.ChainMutes) != 0 {
-			t.Fatalf("LegacyDevice() = %+v, want no visible set and no mutes", v)
+		if !slices.Equal(v.VisibleLibraryIDs, ids) {
+			t.Fatalf("LegacyDevice visible set = %v, want %v", v.VisibleLibraryIDs, ids)
+		}
+		if len(v.ChainMutes) != 0 {
+			t.Fatalf("LegacyDevice(…) = %+v, want no mutes", v)
 		}
 	})
 
@@ -151,13 +154,46 @@ func TestViewerCopyOnRead(t *testing.T) {
 		for name, v := range map[string]Viewer{
 			"System":       System(),
 			"Admin":        Admin(),
-			"LegacyDevice": LegacyDevice(),
+			"LegacyDevice": LegacyDevice(nil),
 		} {
 			if len(v.VisibleLibraryIDs) != 0 {
 				t.Fatalf("%s.VisibleLibraryIDs = %v, want empty", name, v.VisibleLibraryIDs)
 			}
 			if len(v.ChainMutes) != 0 {
 				t.Fatalf("%s.ChainMutes = %v, want empty", name, v.ChainMutes)
+			}
+		}
+	})
+}
+
+// TestLegacyDeviceSetViewer pins the set-valued device constructor's copy
+// law: the resolved set arrives intact, the caller keeps ownership of its
+// slice (element writes and appends never reach the Viewer), and an empty
+// or nil set constructs the fail-closed empty-set scope — never see-all.
+func TestLegacyDeviceSetViewer(t *testing.T) {
+	t.Run("set_copied_from_caller", func(t *testing.T) {
+		ids := []int64{1, 3, 7}
+		want := append([]int64(nil), ids...)
+
+		v := LegacyDevice(ids)
+
+		ids[0] = 999
+		ids = append(ids, 4)
+		if !slices.Equal(v.VisibleLibraryIDs, want) {
+			t.Fatalf("after caller slice mutation, VisibleLibraryIDs = %v, want %v", v.VisibleLibraryIDs, want)
+		}
+	})
+
+	t.Run("empty_and_nil_sets_fail_closed", func(t *testing.T) {
+		for name, v := range map[string]Viewer{
+			"nil":   LegacyDevice(nil),
+			"empty": LegacyDevice([]int64{}),
+		} {
+			if v.Admin || v.UserID != 0 {
+				t.Fatalf("LegacyDevice(%s) = %+v, want unprivileged slot 0", name, v)
+			}
+			if len(v.VisibleLibraryIDs) != 0 {
+				t.Fatalf("LegacyDevice(%s) visible set = %v, want empty (fail closed)", name, v.VisibleLibraryIDs)
 			}
 		}
 	})

@@ -55,6 +55,7 @@ var schemaSQL = []string{
   display_name TEXT,
   description  TEXT NOT NULL DEFAULT '',
   streams_enabled INTEGER NOT NULL DEFAULT 1,
+  restricted      INTEGER NOT NULL DEFAULT 0,
   naming_group_style  TEXT DEFAULT '',
   naming_element_name TEXT DEFAULT '',
   created_at   TEXT NOT NULL,
@@ -403,6 +404,10 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureLibrariesRestricted(ctx, db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureLibrariesNamingGroupStyle(ctx, db); err != nil {
 		db.Close()
 		return nil, err
@@ -529,6 +534,15 @@ func ensureLibrariesDescription(ctx context.Context, db *sql.DB) error {
 func ensureLibrariesStreamsEnabled(ctx context.Context, db *sql.DB) error {
 	return ensureColumn(ctx, db, "libraries", "streams_enabled",
 		"ALTER TABLE libraries ADD COLUMN streams_enabled INTEGER NOT NULL DEFAULT 1")
+}
+
+// ensureLibrariesRestricted makes Open additive for libraries.restricted
+// (see ensureColumn): the per-library restricted floor, DEFAULT 0 so every
+// existing library stays visible to the resolved set; the floor term itself
+// is identity's join concern (INV-value-agnostic-store).
+func ensureLibrariesRestricted(ctx context.Context, db *sql.DB) error {
+	return ensureColumn(ctx, db, "libraries", "restricted",
+		"ALTER TABLE libraries ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0")
 }
 
 // ensureLibrariesNamingGroupStyle makes Open additive for
