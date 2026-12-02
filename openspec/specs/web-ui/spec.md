@@ -828,14 +828,18 @@ zero-item collections) and a body keyed by the library's `module_id`:
   CONJUNCTIVELY with the facet chips (both ride the one request), a pick
   restarting the page at offset 0;
 - `image` (photos) — a subfolder chip row from
-  `GET /api/v1/libraries/{id}/folders` (server-side filtering: `path_prefix`
-  for a named folder, `top_level` for root files, riding the paged listing)
-  above a masonry
+  `GET /api/v1/libraries/{id}/folders?depth=2` (the movies lane's depth:
+  server-side filtering — `path_prefix` for a named folder, `top_level` for
+  root files — riding the paged listing; second-level prefixes serve as
+  chips, the store's shallow-file rule keeping loose files under their folder
+  entry and top-level files under the `""` entry) sits above a masonry
   grid of item tiles with capture-date footers; each tile renders the item's
   media from the media endpoint — thumb variant when the document carries the
   frame-grabber fact, else the original — over the ratio-correct placeholder
   fallback; a tile renders NO filename row and NO title row (the thumbnail is
-  the photo's identity);
+  the photo's identity). The chip row renders in EVERY body state — loading,
+  error, empty, and grid — the controls driving the listing's query never
+  unmount behind the refetch they triggered (the movies lane's law);
 - `serial` — a series grid from `GET /api/v1/series?library={id}` (the
   serials-library surface) whose cards open the series' episode flow; episode
   cards render the episode's frame-grabber thumbnail when the document carries
@@ -913,7 +917,7 @@ cd web && npx vitest run src/pages/collections/Collection.test.tsx
 #### Scenario: Photos collection page with subfolder chips
 
 - **WHEN** the operator opens a photos collection and picks a subfolder chip
-- **THEN** the paged masonry listing carries the folder server-side — `path_prefix` for a named folder, `top_level` for root files — and the chip row renders from `GET /api/v1/libraries/{id}/folders`
+- **THEN** the paged masonry listing carries the folder server-side — `path_prefix` for a named folder, `top_level` for root files — at offset 0 with no client-side post-filter, and the chip row renders from `GET /api/v1/libraries/{id}/folders?depth=2`
 
 <!-- wf:probe id=b44fac0b43f4f086 -->
 ```bash
@@ -922,6 +926,11 @@ grep -q 'folders' web/src/pages/collections/Collection.tsx
 grep -q 'masonry' web/src/pages/collections/Collection.tsx
 ```
 <!-- /wf:probe -->
+
+#### Scenario: Photos chip row persists across body states
+
+- **WHEN** the photos listing moves through its loading, error, empty, and grid states — the initial fetch, a failed fetch, a folder filter with no matches
+- **THEN** the subfolder chip row renders in every one of them — the controls driving the query never unmount behind the refetch they triggered
 
 #### Scenario: Serial collection page lists series
 

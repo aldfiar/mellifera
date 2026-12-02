@@ -16,6 +16,7 @@ import {
   type FacetSelection,
   type ItemDTO,
   type LibraryDTO,
+  type LibraryFolderDTO,
   type LibraryRefreshResult,
   type ListItemsParams,
   type ParserBinding,
@@ -1143,22 +1144,11 @@ export function MoviesBody(props: {
   // they are the controls driving the listing's query — unmounting either
   // behind the refetch it triggered would strand the operator mid-interaction.
   const folderLane = (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by folder">
-      <FolderChip
-        label="All"
-        active={folder === null}
-        onClick={() => pickFolder(null)}
-      />
-      {(folders.data?.folders ?? []).map((f) => (
-        <FolderChip
-          key={f.path}
-          label={f.path === "" ? "Top level" : f.path}
-          count={f.items}
-          active={folder === f.path}
-          onClick={() => pickFolder(f.path)}
-        />
-      ))}
-    </div>
+    <FolderChipLane
+      folders={folders.data?.folders ?? []}
+      active={folder}
+      onPick={pickFolder}
+    />
   );
   const facetLane = (
     <FacetChips
@@ -1425,50 +1415,59 @@ function durationSeconds(doc: ItemDocument): number | null {
 // ---- image (photos) — box 5.3 -----------------------------------------------
 
 // PhotosBody — the photos layout: the subfolder chip row from
-// GET /api/v1/libraries/{id}/folders above a CSS-columns masonry grid of item
-// tiles with capture-date footers. A picked chip SERVER-FILTERS the stream
+// GET /api/v1/libraries/{id}/folders?depth=2 above a CSS-columns masonry grid
+// of item tiles with capture-date footers. The depth-2 read serves
+// second-level prefixes as chips exactly like the movies lane; the store's
+// shallow-file rule keeps loose files under their folder entry and top-level
+// files under the "" entry. A picked chip SERVER-FILTERS the stream
 // (?path_prefix= for a named folder, ?top_level=true for top-level files);
 // All clears the filter. The grid therefore pages the exact stream the chip
 // counts, and Next/Prev step within the folder — a folder switch restarts at
 // offset 0.
 //
+// The chip lane renders in EVERY body state (loading/error/empty/grid) — the
+// MoviesBody lane law: it is the control driving the listing's query, and
+// unmounting it behind the refetch it triggered would strand the operator
+// mid-interaction.
+//
 // `folder` is the selected prefix: null = All, "" = top-level files (the
-// folders endpoint reports them with path ""), otherwise the depth-1 prefix.
+// folders endpoint reports them with path ""), otherwise the served prefix.
 function PhotosBody(props: { libraryId: number }): ReactElement {
   const [folder, setFolder] = useState<string | null>(null);
   const { query, items, offset, prev, next, reset } = usePagedItems(props.libraryId, folder);
-  const folders = useLibraryFolders(props.libraryId);
-
-  if (query.isLoading) {
-    return <LoadingState label="Loading items…" />;
-  }
-  if (query.error) {
-    return <ErrorState error={query.error as ApiError} onRetry={query.refetch} />;
-  }
-
+  const folders = useLibraryFolders(props.libraryId, 2);
   const pickFolder = (path: string | null): void => {
     setFolder(path);
     reset();
   };
+  const folderLane = (
+    <FolderChipLane
+      folders={folders.data?.folders ?? []}
+      active={folder}
+      onPick={pickFolder}
+    />
+  );
+
+  if (query.isLoading) {
+    return (
+      <section className="flex flex-col gap-3">
+        {folderLane}
+        <LoadingState label="Loading items…" />
+      </section>
+    );
+  }
+  if (query.error) {
+    return (
+      <section className="flex flex-col gap-3">
+        {folderLane}
+        <ErrorState error={query.error as ApiError} onRetry={query.refetch} />
+      </section>
+    );
+  }
 
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by folder">
-        <FolderChip
-          label="All"
-          active={folder === null}
-          onClick={() => pickFolder(null)}
-        />
-        {(folders.data?.folders ?? []).map((f) => (
-          <FolderChip
-            key={f.path}
-            label={f.path === "" ? "Top level" : f.path}
-            count={f.items}
-            active={folder === f.path}
-            onClick={() => pickFolder(f.path)}
-          />
-        ))}
-      </div>
+      {folderLane}
 
       {items.length === 0 && offset === 0 ? (
         <EmptyState message="No items in this collection." />
@@ -1490,6 +1489,38 @@ function PhotosBody(props: { libraryId: number }): ReactElement {
       )}
       <Pagination offset={offset} count={items.length} onPrev={prev} onNext={next} />
     </section>
+  );
+}
+
+// FolderChipLane — the folder chip row shared by both collection bodies: the
+// All chip plus one FolderChip per served row (label = the path as served,
+// "" → "Top level", the count alongside). One component, not two JSX copies:
+// the lane's a11y contract (role="group", aria-label "Filter by folder") and
+// its served-bytes rendering law live in exactly one place. Each host renders
+// the lane in EVERY body state — it is the control driving the host's listing
+// query, never unmounted behind the refetch it triggered.
+function FolderChipLane(props: {
+  folders: LibraryFolderDTO[];
+  active: string | null;
+  onPick: (path: string | null) => void;
+}): ReactElement {
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by folder">
+      <FolderChip
+        label="All"
+        active={props.active === null}
+        onClick={() => props.onPick(null)}
+      />
+      {props.folders.map((f) => (
+        <FolderChip
+          key={f.path}
+          label={f.path === "" ? "Top level" : f.path}
+          count={f.items}
+          active={props.active === f.path}
+          onClick={() => props.onPick(f.path)}
+        />
+      ))}
+    </div>
   );
 }
 
