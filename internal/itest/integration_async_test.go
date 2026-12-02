@@ -27,8 +27,12 @@
 // queued. allSourcesTerminal counts an attempted-but-unavailable/skipped source as
 // terminal-at-settle (a source that ran this pass but produced no work), so once
 // tv-parser writes its namespace each TV item settles enriched -> ready
-// end-to-end. A later TMDB load (B3) re-derives ready items (namespace absent +
-// not in cooldown) and runs without regressing ready.
+// end-to-end. The corrupt fixture settles ready too: its chain-derived
+// frame-grabber work is terminal-unsuccessful, and the settlement law lands
+// terminal-unsuccessful items at ready (truthfully, empty probe still on the
+// item) rather than leaving them pending forever. A later TMDB load (B3)
+// re-derives ready items (namespace absent + not in cooldown) and runs without
+// regressing ready.
 package itest
 
 import (
@@ -90,8 +94,9 @@ func TestIntegrationAsyncPipeline(t *testing.T) {
 
 	// AC-async: scan returned WITHOUT awaiting enrichment. Immediately after the
 	// response, >=1 item is still 'pending' (the worker pool has not drained). The
-	// corrupt fixture (tv-parser skips non-TV files) stays pending, so this witness
-	// is non-flaky even on a very fast drain; the HTTP response itself (carrying
+	// corrupt fixture (tv-parser skips non-TV files) is still pending AT
+	// SCAN-RETURN — it settles ready only post-drain — so this witness is
+	// non-flaky even on a very fast drain; the HTTP response itself (carrying
 	// discovered/persisted, returned before this read) is the structural proof that
 	// enrichment was not awaited inline.
 	if pending := len(asyncItemsByStatus(t, client, baseURL, asyncToken, libID, "pending")); pending < 1 {
@@ -101,11 +106,13 @@ func TestIntegrationAsyncPipeline(t *testing.T) {
 	// AC-1: bounded poll until both TV items reach the ready drain terminal.
 	tvRels := []string{"Show.Name.S01E02.1080p.mkv", "Игра престолов S01E01.mkv"}
 	byRel := asyncWaitForReady(t, client, baseURL, asyncToken, libID, tvRels, asyncDrainTimeout)
-	// AC-1 / AC-states(b): items now reach 'ready' e2e (tv-parser namespace + tmdb
-	// attempted-but-unavailable -> allSourcesTerminal -> settled). Both TV files are ready.
+	// AC-1 / AC-states(b): all three fixtures reach 'ready' post-drain — the two
+	// TV files settle enriched (tv-parser namespace + tmdb attempted-but-
+	// unavailable -> allSourcesTerminal), and corrupt.mkv settles ready under the
+	// frozen-item settlement law (terminal-unsuccessful settles ready, truthfully).
 	ready := len(asyncItemsByStatus(t, client, baseURL, asyncToken, libID, "ready"))
-	if ready != len(tvRels) {
-		t.Fatalf("AC-1: %d ready items post-drain, want %d (TV items must settle enriched->ready e2e)", ready, len(tvRels))
+	if ready != 3 {
+		t.Fatalf("AC-1: %d ready items post-drain, want 3 (2 TV + the corrupt fixture must all settle ready)", ready)
 	}
 
 	t.Run("AC1_golden_provenance", func(t *testing.T) { asyncAssertGolden(t, byRel) })
@@ -300,34 +307,36 @@ func asyncAssertSoftFail(t *testing.T, byRel map[string]itemDTO) {
 }
 
 // asyncAssertStates asserts AC-states over HTTP via the unchanged ?status=
-// passthrough (S9): post-drain, ?status=ready returns exactly the two TV items,
-// and ?status=pending returns the corrupt item (tv-parser skips non-TV files).
+// passthrough (S9): post-drain, ?status=ready returns all three items (the two
+// enriched TV files plus the corrupt fixture's truthful terminal settlement),
+// and nothing stays pending or parsed.
 func asyncAssertStates(t *testing.T, c *http.Client, baseURL string, libID int64) {
 	t.Helper()
 	ready := asyncItemsByStatus(t, c, baseURL, asyncToken, libID, "ready")
-	if len(ready) != 2 {
-		t.Fatalf("AC-states: ?status=ready returned %d items, want 2 (the TV-parsed files); got %v", len(ready), asyncPaths(ready))
+	if len(ready) != 3 {
+		t.Fatalf("AC-states: ?status=ready returned %d items, want 3 (2 TV-parsed files + the corrupt fixture); got %v", len(ready), asyncPaths(ready))
 	}
 	for _, it := range ready {
 		if it.Status != "ready" {
 			t.Errorf("AC-states: ?status=ready returned %q with status %q", it.RelativePath, it.Status)
 		}
 	}
-	// Post-drain nothing stays pending: the corrupt fixture's chain-derived
-	// frame-grabber work soft-fails and advances it to parsed (v2 tv seed).
+	// Post-drain nothing stays pending; the corrupt fixture sits under
+	// ?status=ready — its chain-derived frame-grabber work is terminal-
+	// unsuccessful, and the settlement law lands terminal items at ready.
 	pending := asyncItemsByStatus(t, c, baseURL, asyncToken, libID, "pending")
 	if len(pending) != 0 {
 		t.Errorf("AC-states: ?status=pending returned %d items post-drain; want 0 (all chain sources terminal), got %v", len(pending), asyncPaths(pending))
 	}
-	parsed := asyncItemsByStatus(t, c, baseURL, asyncToken, libID, "parsed")
+	settled := asyncItemsByStatus(t, c, baseURL, asyncToken, libID, "ready")
 	foundCorrupt := false
-	for _, it := range parsed {
+	for _, it := range settled {
 		if it.RelativePath == "corrupt.mkv" {
 			foundCorrupt = true
 		}
 	}
 	if !foundCorrupt {
-		t.Errorf("AC-states: corrupt.mkv not under ?status=parsed post-drain (chain-derived frame-grabber soft-fail must settle it at parsed), got %v", asyncPaths(parsed))
+		t.Errorf("AC-states: corrupt.mkv not under ?status=ready post-drain (terminal-unsuccessful items settle ready, truthfully), got %v", asyncPaths(settled))
 	}
 }
 

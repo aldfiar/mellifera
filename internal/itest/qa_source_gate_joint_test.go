@@ -327,6 +327,11 @@ func TestSourceGateJoint(t *testing.T) {
 	}
 	srA := qaGateAwaitEnrichedSeries(t, j, qaGateDirA)
 	baseline := append([]byte(nil), srA.Document...) // own the bytes
+	// Frame-grabber grabs serialize now (maxConcurrentGrabs=1), so the series row
+	// can read ready while episode settlements are still persisting mid-pass —
+	// await the FULL settlement of every row before reading the list surfaces
+	// below, not just the one series row.
+	qaSerialWaitSettled(t, j.client, j.srv.baseURL, j.token, j.lib)
 
 	// The baseline is the non-vacuousness proof: the walk composed the RU pick
 	// BEFORE the gate, and every retained region exists with the stub's values.
