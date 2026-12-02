@@ -46,6 +46,7 @@ import (
 
 	"github.com/mellifera/mellifera/internal/access"
 	"github.com/mellifera/mellifera/internal/api"
+	"github.com/mellifera/mellifera/internal/identity"
 	"github.com/mellifera/mellifera/internal/pairing"
 	"github.com/mellifera/mellifera/internal/store"
 	"github.com/mellifera/mellifera/internal/stream"
@@ -106,6 +107,11 @@ func pubNewWorld(t *testing.T) *pubWorld {
 		AdminToken: pubAdminToken,
 		Store:      st,
 		Pairing:    pairing.NewService(st, nil),
+		// The production identity wiring (cmd/mellifera newIdentityService):
+		// without it the nil-Identity floor fail-closes the minted client
+		// credential to the zero Viewer and every descriptor fetch below
+		// 404s before its own assertions could run.
+		Identity: identity.NewService(st, time.Now),
 		Playback: func(ctx context.Context, itemID string) (api.Playback, error) {
 			row, err := st.GetItem(ctx, itemID, access.System())
 			if err != nil {

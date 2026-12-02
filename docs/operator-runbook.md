@@ -131,6 +131,22 @@ and Swagger UI carry **no data**; all data stays behind role-gated
   guard rejects any path escaping a library root (pre- and post-symlink-resolve;
   `filepath.WalkDir` does not follow symlinks).
 
+**Restricted libraries** (adult-gate-rebase). Each library carries a
+`restricted` floor: a restricted library is visible to **admin only** —
+every non-admin viewer gets the same 404/empty answers as if it did not
+exist (listings, search, `/home`, media), and paired or unbound devices
+never see it, in legacy and account modes alike. Group grants do **not**
+lift the floor. Flip it in the SPA (admin → Collections → the library's
+edit overlay, the **Restricted** switch) or via
+`PATCH /api/v1/libraries/{id}` with `{"restricted":true|false}`;
+`GET /api/v1/admin/visibility-explain` diagnoses a granted-but-invisible
+library (`restricted_floor:true`). Operational residual: a restricted
+library's relayed enrich/search jobs are claimable only by an Admin-scope
+relay executor (a device token answers `204` — restricted reads as
+nothing-to-claim), so while only devices are online those jobs accumulate
+pending; the enrichment still completes from an admin browser's relay
+session.
+
 ## 4. Plugins
 
 Seven subprocess binaries ship (all pure Go, built by `make build-plugin`):

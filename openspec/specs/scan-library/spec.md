@@ -21,16 +21,18 @@ below lives in `internal/{store,module,plugin,scan,api}`, `pkg/sdk`, and
 The API SHALL expose `POST /api/v1/libraries` (admin only) accepting
 `{module_id, root_path, display_name, description?}` — `description` is an
 optional human string defaulting to `""` — and returning the created library as
-`{id, module_id, root_path, display_name, description}`. The library DTO
-carried by every library-returning endpoint SHALL include `description`. The
-shipped validation posture is unchanged: `module_id` must be a seeded module,
+`{id, module_id, root_path, display_name, description, restricted}` with
+`restricted` additive and always false at creation (the flag is set only
+through PATCH). The library DTO
+carried by every library-returning endpoint SHALL include `description` and
+`restricted`. The shipped validation posture is unchanged: `module_id` must be a seeded module,
 `root_path` must pass the library-root path guard, and the store SHALL persist
 the description on the library row.
 
 #### Scenario: Create with and without a description
 
 - **WHEN** `POST /api/v1/libraries` is called with `description: "Seasonal shows"` and again without the field
-- **THEN** both calls create the library and return the DTO with the description persisted — `"Seasonal shows"` in the first case, `""` in the second
+- **THEN** both calls create the library and return the DTO with the description persisted — `"Seasonal shows"` in the first case, `""` in the second — and `restricted` false in both
 
 <!-- wf:probe id=a412a2004b1f0741 -->
 ```bash
@@ -165,8 +167,9 @@ scan completes.
 ### Requirement: Library update via the API
 
 The API SHALL expose `PATCH /api/v1/libraries/{id}` (admin only) accepting
-`{display_name?, description?}`: present fields update the library row and the
-response is 200 with the updated DTO; an absent/unknown id SHALL be 404
+`{display_name?, description?, restricted?}`: present fields update the library row and the
+response is 200 with the updated DTO — an absent `restricted` leaves the
+stored value unchanged (optional-field COALESCE, idempotent); an absent/unknown id SHALL be 404
 `not_found`; a body attempting to change `root_path` or `module_id` SHALL be
 rejected with 400 `bad_request` (identity is `(library_id, relative_path)` —
 moving a root re-identifies every item and is not an API operation); a non-
@@ -195,6 +198,11 @@ set -e
 go test ./internal/api -run TestLibraryPatchImmutable
 ```
 <!-- /wf:probe -->
+
+#### Scenario: The restricted flag toggles idempotently
+
+- **WHEN** `PATCH /api/v1/libraries/{id}` sets `restricted: true`, then patches again without the field, then sets `restricted: false`
+- **THEN** each response is 200 with the updated DTO, the value survives the absent-field patch unchanged, and the final read reports false — admin-only by the route group, and the visibility flip needs no restart
 
 ### Requirement: Library summary endpoint
 
@@ -441,3 +449,28 @@ After a scanner stream ends in a confirmed clean completion, the pass SHALL swee
 
 - **WHEN** an offline root returns, a clean rescan self-heals the library's tombstoned items, and the artwork settle runs over its union
 - **THEN** the healed items' poster/artwork files are intact and serve again — the GC union read all rows explicitly while they sat tombstoned, so nothing was garbage-collected
+
+### Requirement: Restricted libraries are unknown to non-admin callers
+
+A library flagged `restricted` SHALL be invisible to every non-admin
+principal — its listing entry, direct routes (`GET /libraries/{id}`,
+`/summary`, `/folders`), items, and facets answer the same unknown family as
+any library outside the caller's visible set (404 / omitted / 200-empty —
+never 403, never a locked marker). The flag is media-type-blind (photo and
+video libraries gate identically) and composes with every already
+viewer-scoped read by construction — the caller's resolved visible set
+excludes restricted libraries, so no endpoint adds its own visibility
+check. Internal control-plane work is unaffected: scan, enrichment, and
+watch-scan run at System scope and MUST keep processing restricted
+libraries end-to-end (a restricted library enriches to ready while staying
+invisible to every device and non-admin user).
+
+#### Scenario: A restricted library vanishes for a user session
+
+- **WHEN** a user session (even one whose groups grant the library) lists libraries and calls the restricted library's summary, folders, and item listing
+- **THEN** the listing omits it, the direct answers are 404 `not_found` identical to an unknown id, and the item listing answers 200-empty — no 403, no count, no existence signal anywhere
+
+#### Scenario: A restricted library still enriches while invisible
+
+- **WHEN** a restricted library is scanned and enriched while a device token watches the served surfaces
+- **THEN** the library's items reach enrichment-ready server-side and every device-facing surface keeps showing nothing — internal processing and user-facing visibility are independent scopes

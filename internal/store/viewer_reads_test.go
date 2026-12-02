@@ -72,8 +72,9 @@ func seedViewerWorld(t *testing.T, s *Store) viewerScopedSeed {
 // TestLibraryReadsViewerScoped pins 4.2's library-read contract: a scoped user
 // sees ONLY its granted libraries (hidden ≡ not-found from every get read),
 // the empty-grant and zero viewers fail closed (200-empty for lists,
-// not-found for gets), and the see-all viewers (System/Admin/LegacyDevice)
-// keep the byte-identical unfiltered behavior.
+// not-found for gets), the see-all viewers (System/Admin) keep the
+// byte-identical unfiltered behavior — and the device scope reads exactly its
+// resolved set, neither more nor less.
 func TestLibraryReadsViewerScoped(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
@@ -112,7 +113,7 @@ func TestLibraryReadsViewerScoped(t *testing.T) {
 
 	t.Run("see_all_viewers_unfiltered", func(t *testing.T) {
 		for name, v := range map[string]access.Viewer{
-			"system": access.System(), "admin": access.Admin(), "legacy": access.LegacyDevice(),
+			"system": access.System(), "admin": access.Admin(),
 		} {
 			libs, err := s.ListLibraries(ctx, v)
 			if err != nil {
@@ -121,6 +122,26 @@ func TestLibraryReadsViewerScoped(t *testing.T) {
 			if len(libs) != 2 {
 				t.Fatalf("ListLibraries(%s) = %d rows, want 2 (zero-row-loss)", name, len(libs))
 			}
+		}
+	})
+
+	t.Run("legacy_device_reads_its_resolved_set", func(t *testing.T) {
+		// The device scope is set-valued, never see-all: its listing holds
+		// exactly the libraries its resolution produced — both open libraries
+		// when the set covers the world, only the granted one when narrower.
+		both, err := s.ListLibraries(ctx, access.LegacyDevice([]int64{seed.libA, seed.libB}))
+		if err != nil {
+			t.Fatalf("ListLibraries(device, full set): %v", err)
+		}
+		if len(both) != 2 {
+			t.Fatalf("ListLibraries(device, full set) = %d rows, want 2", len(both))
+		}
+		onlyA, err := s.ListLibraries(ctx, access.LegacyDevice([]int64{seed.libA}))
+		if err != nil {
+			t.Fatalf("ListLibraries(device, libA): %v", err)
+		}
+		if len(onlyA) != 1 || onlyA[0].ID != seed.libA {
+			t.Fatalf("ListLibraries(device, libA) = %+v, want only library %d", onlyA, seed.libA)
 		}
 	})
 
@@ -297,7 +318,8 @@ func TestSeriesReadsViewerScoped(t *testing.T) {
 // zero viewer fail closed to the 200-empty shape), a hidden item reads exactly
 // like a missing row from GetItem — and reads exactly as unknown to a scoped
 // PutProgress writer, whose visibility-guarded existence check then writes
-// nothing — while the see-all viewers keep the unfiltered behavior.
+// nothing — while the see-all viewers keep the unfiltered behavior and the
+// device scope reads exactly its resolved set.
 func TestItemReadsViewerScoped(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
@@ -341,7 +363,7 @@ func TestItemReadsViewerScoped(t *testing.T) {
 
 	t.Run("see_all_viewers_unfiltered", func(t *testing.T) {
 		for name, v := range map[string]access.Viewer{
-			"system": access.System(), "admin": access.Admin(), "legacy": access.LegacyDevice(),
+			"system": access.System(), "admin": access.Admin(),
 		} {
 			for libName, lib := range map[string]int64{"granted": seed.libA, "hidden": seed.libB} {
 				items, err := s.QueryItems(ctx, lib, "", "", false, 100, 0, v)
@@ -352,6 +374,26 @@ func TestItemReadsViewerScoped(t *testing.T) {
 					t.Fatalf("QueryItems(%s, %s) = %d rows, want 1 (zero-row-loss)", name, libName, len(items))
 				}
 			}
+		}
+	})
+
+	t.Run("legacy_device_reads_its_resolved_set", func(t *testing.T) {
+		// Full set: both libraries' items surface. Narrower set (libA only):
+		// the hidden library's window is the 200-empty shape — the set, not a
+		// see-all posture, decides what the device's item queries return.
+		both, err := s.QueryItems(ctx, seed.libB, "", "", false, 100, 0, access.LegacyDevice([]int64{seed.libA, seed.libB}))
+		if err != nil {
+			t.Fatalf("QueryItems(device, full set): %v", err)
+		}
+		if len(both) != 1 {
+			t.Fatalf("QueryItems(device, full set) = %d rows, want 1", len(both))
+		}
+		hidden, err := s.QueryItems(ctx, seed.libB, "", "", false, 100, 0, access.LegacyDevice([]int64{seed.libA}))
+		if err != nil {
+			t.Fatalf("QueryItems(device, libA): %v", err)
+		}
+		if hidden == nil || len(hidden) != 0 {
+			t.Fatalf("QueryItems(device, libA) on the hidden library = %#v, want non-nil empty slice", hidden)
 		}
 	})
 

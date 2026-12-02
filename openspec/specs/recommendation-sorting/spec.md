@@ -229,7 +229,11 @@ the served element state the UI renders, never a client derivation. All
 ledger consumption on serving paths SHALL be viewer-scoped AND
 visibility-conjunct — rows for libraries outside the caller's visible set
 SHALL NOT leak existence through badges, watched flags, or the continue
-rail. The per-series episode table SHALL keep its narrative order, and image
+rail. The caller's visible set excludes restricted libraries for every
+non-admin principal (the floor), so the scored surfaces compose it by
+construction; rec-score TAG WEIGHTS stay learned GLOBALLY (System scope),
+so a restricted library's viewing may nudge the ORDER of visible items
+while never surfacing restricted content. The per-series episode table SHALL keep its narrative order, and image
 libraries SHALL keep path order regardless of any computed score — a
 library served by a photo-scanner module SHALL always serve path order,
 whatever the score model computes (the carve-out holds by mechanism, not by
@@ -277,6 +281,11 @@ grids, the continue rail, and next up only.
 
 - **WHEN** a user's ledger holds rows in a library their groups no longer carry and they fetch the continue rail
 - **THEN** those rows are absent — visibility-conjunct reads keep the revoked library's rows out of the served page, the watched stamps, and the next-up derivation alike
+
+#### Scenario: A restricted library's rows never surface through scored surfaces
+
+- **WHEN** a non-admin viewer's ledger holds rows inside a restricted library and fetches the continue rail, the library grids, and next up
+- **THEN** no restricted row, badge, or watched stamp surfaces — the visible-set filter precedes scoring and paging — while the GLOBAL tag weights may still nudge the order of the visible items (the order-only residual, never content)
 
 ### Requirement: Home continue rail serves scored, server-composed rows
 

@@ -39,6 +39,11 @@ export interface UpdateLibraryRequest {
   // {episode}); refusals surface through the canonical inline-error path.
   naming_group_style?: string;
   naming_element_name?: string;
+  // restricted — the per-library visibility floor: a restricted library is
+  // invisible to non-admin viewers (grant-based; zero grants = hidden).
+  // Absent changes nothing; the admin edit overlay sends the switch's
+  // current state.
+  restricted?: boolean;
 }
 
 // handlers.go parserBinding — one entry of module.parsers (element-pages 3.4):
@@ -93,6 +98,12 @@ export interface LibraryDTO {
   // absent field must mean unset, not a type hole.
   naming_group_style?: string;
   naming_element_name?: string;
+  // restricted — the visibility floor echoed with the row (handlers.go
+  // libraryDTO.Restricted). Non-admin callers never receive a restricted
+  // library at all, so there is no field-level hiding anywhere. Optional in
+  // TS like the other additive fields: an absent field must mean unset, not
+  // a type hole.
+  restricted?: boolean;
 }
 
 // handlers.go librarySummaryResponse — the constant-time count + last-update

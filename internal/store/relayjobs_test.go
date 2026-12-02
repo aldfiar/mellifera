@@ -562,24 +562,25 @@ func TestRelayCompleteViewerRecheck(t *testing.T) {
 		}
 	})
 
-	t.Run("empty_grant_viewer_ingests_the_0job", func(t *testing.T) {
+	t.Run("empty_grant_viewer_claims_nothing_the_0job_included", func(t *testing.T) {
 		s := openStore(t)
-		id := seedRelayJobInLibrary(t, s, "srch_narrow", 0) // the title-free 0-job
-		if _, found, err := s.ClaimOldestRelayJob(ctx, "hash-u", access.User(42, nil, nil), t0, leaseUntil); err != nil || !found {
-			t.Fatalf("setup claim = found=%v err=%v", found, err)
+		id := seedRelayJobInLibrary(t, s, "srch_narrow", 0) // the 0-job — Admin-scope-only
+		if _, found, err := s.ClaimOldestRelayJob(ctx, "hash-u", access.User(42, nil, nil), t0, leaseUntil); err != nil || found {
+			t.Fatalf("empty-grant claim of the 0-job = found=%v err=%v, want false/nil", found, err)
 		}
-		if err := s.CompleteRelayJob(ctx, id, "hash-u", "done", access.User(42, nil, nil), result, t0.Add(time.Minute)); err != nil {
-			t.Fatalf("0-job complete under the fail-closed viewer: %v", err)
-		}
-		if state, _, _, _, _ := relayRow(t, s, id); state != "done" {
-			t.Fatalf("0-job state = %q, want done", state)
+		// The 0-job stayed parked: the admin's unfiltered pass claims it.
+		job, found, err := s.ClaimOldestRelayJob(ctx, "hash-a", access.Admin(),
+			t0.Add(time.Minute), t0.Add(time.Minute).Add(relayTestLease))
+		if err != nil || !found || job.ID != id {
+			t.Fatalf("admin claim of the 0-job = found=%v id=%d err=%v, want %d", found, job.ID, err, id)
 		}
 	})
 }
 
 // seedRelayJobInLibrary inserts one enrich-purpose job bound to libraryID
-// (0 = the title-free search-style job) and returns its minted id — the
-// visibility tests' seeder (seedRelayJob's library-carrying generalization).
+// (0 = the search-style Admin-scope-only job) and returns its minted id —
+// the visibility tests' seeder (seedRelayJob's library-carrying
+// generalization).
 func seedRelayJobInLibrary(t *testing.T, s *Store, rowID string, libraryID int64) int64 {
 	t.Helper()
 	id, err := s.CreateRelayJob(context.Background(), relay.RelayJob{
@@ -596,15 +597,15 @@ func seedRelayJobInLibrary(t *testing.T, s *Store, rowID string, libraryID int64
 	return id
 }
 
-// TestRelayClaimVisibility pins the claim conjunct's visibility law
-// (l6-accounts 11.1 — the store's ONE conditional UPDATE scoped by the
-// claimant's Viewer): a job from a library outside the claimant's visible set
-// is never handed out (it reads as nothing claimable — invisible ≡ absent),
-// a title-free 0-job stays claimable by EVERY authenticated principal
-// including grant-less ones (nil and empty sets fail closed to 0-jobs only),
-// a visible-set claim hands out the in-set job oldest-first, and the
-// single-claimant race survives the conjunct — two eligible claimants, one
-// winner.
+// TestRelayClaimVisibility pins the claim conjunct's visibility law (the
+// store's ONE conditional UPDATE scoped by the claimant's Viewer): a job
+// from a library outside the claimant's visible set is never handed out (it
+// reads as nothing claimable — invisible ≡ absent), a 0-job (search) is
+// Admin-scope-only (the descriptor bytes carry the identify query text, so
+// no non-Admin claimant ever sees one and empty grant sets fail closed to
+// nothing), a visible-set claim hands out
+// the in-set job oldest-first, and the single-claimant race survives the
+// conjunct — two eligible claimants, one winner.
 func TestRelayClaimVisibility(t *testing.T) {
 	ctx := context.Background()
 	leaseUntil := relayTestBase.Add(relayTestLease)
@@ -639,10 +640,11 @@ func TestRelayClaimVisibility(t *testing.T) {
 		}
 	})
 
-	t.Run("zero_job_claimable_by_every_authenticated_principal", func(t *testing.T) {
-		// A 0-job (library_id 0 — a search) carries no titles, so the conjunct
-		// admits it for every scope: granted, grant-less (empty AND nil — the
-		// explicit fail-closed shapes), and see-all.
+	t.Run("zero_job_is_admin_scope_only", func(t *testing.T) {
+		// A 0-job (library_id 0 — a search) NEVER crosses to a non-Admin
+		// claimant, whatever its grant shape — granted, grant-less (empty AND
+		// nil, the explicit fail-closed shapes), and see-all devices all
+		// read an empty pool; only the Admin leg claims it.
 		scopes := []struct {
 			name string
 			v    access.Viewer
@@ -650,37 +652,40 @@ func TestRelayClaimVisibility(t *testing.T) {
 			{"granted_user", access.User(42, []int64{3}, nil)},
 			{"empty_grant_user", access.User(42, []int64{}, nil)},
 			{"nil_grant_user", access.User(42, nil, nil)},
-			{"admin", access.Admin()},
+			{"legacy_device_empty_set", access.LegacyDevice(nil)},
 		}
 		for _, tc := range scopes {
 			tc := tc
 			t.Run(tc.name, func(t *testing.T) {
 				s := openStore(t)
 				zero := seedRelayJobInLibrary(t, s, "srch_zero", 0)
-				job, found, err := s.ClaimOldestRelayJob(ctx, "hash-u", tc.v, relayTestBase, leaseUntil)
-				if err != nil || !found {
-					t.Fatalf("%s claim of the 0-job = found=%v err=%v, want it handed out", tc.name, found, err)
+				if _, found, err := s.ClaimOldestRelayJob(ctx, "hash-u", tc.v, relayTestBase, leaseUntil); err != nil || found {
+					t.Fatalf("%s claim of the 0-job = found=%v err=%v, want false/nil", tc.name, found, err)
 				}
-				if job.ID != zero || job.LibraryID != 0 {
-					t.Fatalf("%s claim = id %d lib %d, want the 0-job %d", tc.name, job.ID, job.LibraryID, zero)
+				job, found, err := s.ClaimOldestRelayJob(ctx, "hash-a", access.Admin(),
+					relayTestBase.Add(time.Minute), relayTestBase.Add(time.Minute).Add(relayTestLease))
+				if err != nil || !found || job.ID != zero || job.LibraryID != 0 {
+					t.Fatalf("admin claim after %s miss = found=%v id=%d lib=%d err=%v, want the 0-job %d",
+						tc.name, found, job.ID, job.LibraryID, err, zero)
 				}
 			})
 		}
 	})
 
-	t.Run("grantless_principal_sees_only_zero_jobs", func(t *testing.T) {
+	t.Run("grantless_principal_claims_nothing", func(t *testing.T) {
 		s := openStore(t)
 		seedRelayJobInLibrary(t, s, "itm_hidden_a", 7)
 		seedRelayJobInLibrary(t, s, "itm_hidden_b", 3)
-		// Nil AND empty grant sets are the SAME fail-closed shape: only the
-		// 0-jobs — here, nothing at all, reading exactly like an empty queue.
+		// Nil AND empty grant sets are the SAME fail-closed shape: nothing at
+		// all is claimable — library-backed jobs are outside the set, and the
+		// empty conjunct is 1=0, reading exactly like an empty queue.
 		for _, set := range [][]int64{nil, {}} {
 			if _, found, err := s.ClaimOldestRelayJob(ctx, "hash-u", access.User(42, set, nil), relayTestBase, leaseUntil); err != nil || found {
 				t.Fatalf("grant-less claim (set %v) = found=%v err=%v, want false/nil", set, found, err)
 			}
 		}
-		// The library-backed jobs stayed parked and unclaimed: the admin
-		// claims the oldest one right after — no grant-less widening happened.
+		// The parked jobs stayed unclaimed: the admin claims the oldest one
+		// right after — no grant-less widening happened.
 		if _, found, err := s.ClaimOldestRelayJob(ctx, "hash-a", access.Admin(), relayTestBase.Add(time.Minute), relayTestBase.Add(time.Minute).Add(relayTestLease)); err != nil || !found {
 			t.Fatalf("admin claim after grant-less misses = found=%v err=%v, want the parked job", found, err)
 		}

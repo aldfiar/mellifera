@@ -259,11 +259,18 @@ func TestRelayClaim(t *testing.T) {
 		}
 	})
 
-	t.Run("device_token_reaches_the_handler", func(t *testing.T) {
+	t.Run("device_claimant_pends_both_jobs_the_admin_claims_them", func(t *testing.T) {
 		ctx := context.Background()
 		st := openAPIStore(t)
 		devices := pairing.NewService(st, nil)
-		seedRelayJob(t, st)
+		enrichID := seedRelayJob(t, st) // library 3 — outside a device's resolved set
+		searchID, err := st.CreateRelayJob(ctx, relay.RelayJob{
+			Purpose: "search", PluginID: "shiki",
+			Plan: []relay.PlanSpec{{Method: "GET", URL: "https://api.example.org/3/search/tv?query=x", TimeoutSeconds: 5}},
+		})
+		if err != nil {
+			t.Fatalf("CreateRelayJob search: %v", err)
+		}
 		relayClaimCalls = nil
 		h := New(Deps{AdminToken: adminToken, Store: st, Pairing: devices, RelayClaim: relayClaimClosure(st)})
 
@@ -278,16 +285,47 @@ func TestRelayClaim(t *testing.T) {
 		if err != nil || out.Token == "" {
 			t.Fatalf("Wait: %v/%+v", err, out)
 		}
-		// A paired device token is a browse-group principal: the handler runs
-		// (200 with the descriptor), and the claim stamp carries the DEVICE
-		// credential's hash — the same identity source as the admin token.
+		// A paired device token is a browse-group principal: the handler runs,
+		// the claim stamp carries the DEVICE credential's hash (the same
+		// identity source as the admin token) — but it has NOTHING to
+		// claim: the enrich job sits outside its library set and the search
+		// job is Admin-scope-only → 204 with both jobs pending.
 		resp := doRequest(t, h, http.MethodPost, path, "", out.Token)
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("device claim status = %d, want %d", resp.StatusCode, http.StatusNoContent)
 		}
 		if len(relayClaimCalls) != 1 || relayClaimCalls[0] != relayHashToken(out.Token) {
 			t.Fatalf("claim principal hash = %v, want the device credential's hash", relayClaimCalls)
+		}
+
+		// The env admin's see-all pass claims BOTH pended jobs — the enrich
+		// job first (oldest id), then the Admin-scope-only search job.
+		first := doRequest(t, h, http.MethodPost, path, "", adminToken)
+		defer first.Body.Close()
+		if first.StatusCode != http.StatusOK {
+			t.Fatalf("first admin claim status = %d, want %d", first.StatusCode, http.StatusOK)
+		}
+		var desc struct {
+			ID      int64  `json:"id"`
+			Purpose string `json:"purpose"`
+		}
+		if err := json.NewDecoder(first.Body).Decode(&desc); err != nil {
+			t.Fatalf("decode first descriptor: %v", err)
+		}
+		if desc.ID != enrichID || desc.Purpose != "enrich" {
+			t.Fatalf("first descriptor = %d/%q, want the enrich job %d/enrich", desc.ID, desc.Purpose, enrichID)
+		}
+		second := doRequest(t, h, http.MethodPost, path, "", adminToken)
+		defer second.Body.Close()
+		if second.StatusCode != http.StatusOK {
+			t.Fatalf("second admin claim status = %d, want %d", second.StatusCode, http.StatusOK)
+		}
+		if err := json.NewDecoder(second.Body).Decode(&desc); err != nil {
+			t.Fatalf("decode second descriptor: %v", err)
+		}
+		if desc.ID != searchID || desc.Purpose != "search" {
+			t.Fatalf("second descriptor = %d/%q, want the search job %d/search", desc.ID, desc.Purpose, searchID)
 		}
 	})
 
@@ -331,14 +369,16 @@ func seedRelayJobInLibrary(t *testing.T, st *store.Store, libraryID int64) int64
 }
 
 // TestRelayClaimVisibility pins the claim surface's visibility scoping
-// end-to-end (l6-accounts 11.1): the handler resolves the claimant's Viewer
-// (the carrier seam — principalViewerInjector seeds it the way the auth chain
-// produces it) and the closure's store conjunct
-// `(library_id = 0 OR library_id IN (…))` scopes the pool to it. A scoped
-// principal never receives an invisible library's job — the second claim is
-// 204, invisible ≡ absent on the wire — yet the job stays parked and
-// claimable; a title-free 0-job crosses for a grant-less principal; and the
-// env-admin's see-all pass reaches everything through the REAL authN mapping.
+// end-to-end: the handler resolves the
+// claimant's Viewer (the carrier seam — principalViewerInjector seeds it the
+// way the auth chain produces it) and the closure's store conjunct
+// `library_id IN (…)` scopes the pool to it. A scoped principal never
+// receives an invisible library's job — the second claim is 204, invisible ≡
+// absent on the wire — yet the job stays parked and claimable; a search job
+// is Admin-scope-only (the descriptor bytes carry the identify query
+// text, so a grant-less principal's claim is 204 with the job pending); and
+// the env-admin's see-all pass reaches everything through the REAL authN
+// mapping.
 // The two-eligible-claimants race is pinned store-side
 // (store.TestRelayClaimVisibility/single_claimant_race_intact) — the atomic
 // UPDATE is the store's mechanism, the handler only threads the Viewer in.
@@ -406,10 +446,11 @@ func TestRelayClaimVisibility(t *testing.T) {
 		}
 	})
 
-	t.Run("zero_job_crosses_for_a_grantless_principal", func(t *testing.T) {
+	t.Run("search_job_is_admin_scope_only", func(t *testing.T) {
 		st := openAPIStore(t)
-		// A search job — library_id 0, carries no titles. Provably safe for
-		// every authenticated principal, INCLUDING the fail-closed shapes.
+		// A search job — library_id 0. The identify query text rides the
+		// descriptor bytes, so a non-Admin claimant (here the nil grant set,
+		// the fail-closed shape) never sees it — 204 with the job pending.
 		plan := []relay.PlanSpec{{Method: "GET", URL: "https://api.example.org/3/search/tv?query=x", TimeoutSeconds: 5}}
 		id, err := st.CreateRelayJob(context.Background(), relay.RelayJob{
 			Purpose: "search", PluginID: "shiki", Plan: plan,
@@ -420,11 +461,22 @@ func TestRelayClaimVisibility(t *testing.T) {
 		h := scopedRouter(st, access.User(42, nil, nil)) // the nil grant set
 
 		status, gotID, purpose := claimID(t, h, "device-cred")
+		if status != http.StatusNoContent {
+			t.Fatalf("grant-less claim of the search job status = %d, want %d", status, http.StatusNoContent)
+		}
+		if gotID != 0 || purpose != "" {
+			t.Fatalf("204 carried a descriptor %d/%q, want nothing", gotID, purpose)
+		}
+
+		// The env admin's see-all pass claims the parked search job through
+		// the REAL auth mapping.
+		hAdmin := New(Deps{AdminToken: adminToken, Store: st, RelayClaim: relayClaimClosure(st)})
+		status, gotID, purpose = claimID(t, hAdmin, adminToken)
 		if status != http.StatusOK {
-			t.Fatalf("claim status = %d, want %d", status, http.StatusOK)
+			t.Fatalf("admin claim status = %d, want %d", status, http.StatusOK)
 		}
 		if gotID != id || purpose != "search" {
-			t.Fatalf("descriptor id/purpose = %d/%q, want the 0-job %d/search", gotID, purpose, id)
+			t.Fatalf("admin descriptor id/purpose = %d/%q, want the search job %d/search", gotID, purpose, id)
 		}
 	})
 
@@ -995,11 +1047,12 @@ func TestRelayResultViewerRecheck(t *testing.T) {
 		}
 	})
 
-	t.Run("fail_closed_viewer_409less_path_ingests_only_the_0job", func(t *testing.T) {
+	t.Run("fail_closed_viewer_claims_nothing_the_0job_included", func(t *testing.T) {
 		st := openAPIStore(t)
-		// The fail-closed empty-grant viewer's pool carries ONLY the
-		// title-free 0-job: the library-backed job is scoped out of the claim
-		// (the 11.1 law) and never reaches this principal at all.
+		// The fail-closed empty-grant viewer's pool is EMPTY (the
+		// conjunct collapses to 1=0): the library-backed job is outside the
+		// set and the search job is Admin-scope-only — neither ever reaches
+		// this principal.
 		zeroID, err := st.CreateRelayJob(ctx, relay.RelayJob{
 			Purpose: "search", PluginID: "shiki",
 			Plan: []relay.PlanSpec{{Method: "GET", URL: "https://api.example.org/3/search/tv?query=x", TimeoutSeconds: 5}},
@@ -1007,20 +1060,22 @@ func TestRelayResultViewerRecheck(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateRelayJob search: %v", err)
 		}
-		seedRelayJobInLibrary(t, st, 7) // parked — outside the empty grant set
+		libID := seedRelayJobInLibrary(t, st, 7) // parked — outside the empty grant set
 		h := resultRouter(st, access.User(42, nil, nil))
 
-		if id := claimThrough(t, h, "device-cred"); id != zeroID {
-			t.Fatalf("claim id = %d, want the 0-job %d only", id, zeroID)
-		}
-		// The 0-job ingests for the fail-closed viewer: provably title-free.
-		resp := doRequest(t, h, http.MethodPost, resultPath(zeroID), relayDoneBody(t), "device-cred")
+		resp := doRequest(t, h, http.MethodPost, "/api/v1/relay/claim", "", "device-cred")
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusNoContent {
-			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusNoContent)
+			t.Fatalf("fail-closed claim status = %d, want %d", resp.StatusCode, http.StatusNoContent)
 		}
-		if state, blob := relayRow(t, st, zeroID); state != "done" || len(blob) == 0 {
-			t.Fatalf("0-job row = state %q result %q, want done with the response stored", state, blob)
+		if body, err := io.ReadAll(resp.Body); err != nil || len(body) != 0 {
+			t.Fatalf("204 body = %q (err %v), want empty", body, err)
+		}
+		// Both jobs stayed pending — the claim touched neither row.
+		for _, id := range []int64{zeroID, libID} {
+			if state, blob := relayRow(t, st, id); state != "pending" || len(blob) != 0 {
+				t.Fatalf("job %d row = state %q result %q, want untouched pending", id, state, blob)
+			}
 		}
 	})
 }

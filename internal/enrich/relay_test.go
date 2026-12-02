@@ -717,10 +717,10 @@ func TestRelayIngestThirdFailureLandsExhausted(t *testing.T) {
 // the claim — here the revoked-grant shape, the visible set emptied — is
 // refused with the wrapped sql.ErrNoRows (the 409 shape upstream) while the
 // claim is released back to the pool and NOTHING ingests; the unchanged
-// viewer ingests and the stored response lands; the title-free 0-job ingests
-// for the narrowed principal and the bare-context zero Viewer alike (the
-// Identity-read-failure posture), while the zero Viewer fails closed on a
-// library-backed job.
+// viewer ingests and the stored response lands; the 0-job (search) is
+// Admin-scope-only at claim AND ingest (a narrowed or zero Viewer
+// claims nothing and a non-Admin post on an Admin-minted claim refuses and
+// releases), and the zero Viewer fails closed on a library-backed job.
 func TestRelayResultViewerRecheck(t *testing.T) {
 	ctx := context.Background()
 
@@ -800,29 +800,35 @@ func TestRelayResultViewerRecheck(t *testing.T) {
 		}
 	})
 
-	t.Run("zero_job_ingests_under_narrowed_and_zero_viewers", func(t *testing.T) {
+	t.Run("zero_job_is_admin_scope_only_at_claim_and_ingest", func(t *testing.T) {
 		s := relayTestStore(t)
 		r := &Relay{Store: s}
-		// A search job — library_id 0, carries no titles: claimable AND
-		// ingestable by the fail-closed narrowed principal (the 11.1/11.2
-		// 0-job law).
-		job := relayHandoff(t, r, "search", "", 0, "shikimori", "principal-a")
+		// A search job (library_id 0) never crosses to a non-Admin
+		// claimant — the fail-closed narrowed principal's claim finds nothing.
 		narrowed := access.User(42, nil, nil)
-		if err := r.Ingest(access.WithViewer(ctx, narrowed), job.ID, "principal-a", relayDoneResult()); err != nil {
-			t.Fatalf("narrowed 0-job ingest: %v", err)
+		if _, found, err := r.Claim(ctx, "principal-a", narrowed); err != nil || found {
+			t.Fatalf("narrowed claim of the 0-job = found=%v err=%v, want false/nil", found, err)
 		}
-		if state, _ := storedResult(t, s, job.ID); state != "done" {
-			t.Fatalf("narrowed 0-job state = %q, want done", state)
+
+		// The Admin leg minted the claim (relayHandoff); a narrowed principal
+		// posting on it refuses AND releases (the 11.2 law over the 1=0
+		// conjunct) — nothing ingests.
+		job := relayHandoff(t, r, "search", "", 0, "shikimori", "principal-a")
+		if err := r.Ingest(access.WithViewer(ctx, narrowed), job.ID, "principal-a", relayDoneResult()); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("narrowed 0-job ingest = %v, want wrapped sql.ErrNoRows", err)
+		}
+		if state, blob := storedResult(t, s, job.ID); state != "pending" || len(blob) != 0 {
+			t.Fatalf("refused 0-job row = state %q result %q, want released pending, nothing ingested", state, blob)
 		}
 
 		// The bare-context zero Viewer (an Identity-read failure at
-		// viewerFor) is the same fail-closed shape: 0-jobs still ingest.
-		job2 := relayHandoff(t, r, "search", "", 0, "shikimori", "principal-a")
-		if err := r.Ingest(ctx, job2.ID, "principal-a", relayDoneResult()); err != nil {
-			t.Fatalf("zero-viewer 0-job ingest: %v", err)
+		// viewerFor) is the same fail-closed shape.
+		job2 := relayHandoff(t, r, "search", "", 0, "shikimori", "principal-b")
+		if err := r.Ingest(ctx, job2.ID, "principal-b", relayDoneResult()); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("zero-viewer 0-job ingest = %v, want wrapped sql.ErrNoRows", err)
 		}
-		if state, _ := storedResult(t, s, job2.ID); state != "done" {
-			t.Fatalf("zero-viewer 0-job state = %q, want done", state)
+		if state, _ := storedResult(t, s, job2.ID); state != "pending" {
+			t.Fatalf("zero-viewer 0-job state = %q, want released pending", state)
 		}
 	})
 

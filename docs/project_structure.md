@@ -1,6 +1,6 @@
 # Project Structure
 
-<!-- wf:regen:stamp emitter=3 map_fp=composite:ad045705998b376c291ca9f023c530252f413d1cf576cc5d32ff5a807a8e89ac -->
+<!-- wf:regen:stamp emitter=3 map_fp=composite:364f2e70f11a89502f9c366cfaa1a91109a695c0be51c23da93291c7df324dba -->
 
 <!-- wf:regen:annotations -->
 # Mellifera — Project Structure
@@ -1592,7 +1592,7 @@ mellifera/
 │   ├── prior-art.md
 │   ├── project_structure.md
 │   └── ui-roadmap.md
-├── internal/            # 357 files
+├── internal/            # 358 files
 │   ├── access/        # 5 files
 │   │   ├── context.go
 │   │   ├── context_test.go
@@ -1775,7 +1775,7 @@ mellifera/
 │   │   ├── state_test.go
 │   │   ├── user.go
 │   │   └── users_test.go
-│   ├── itest/         # 58 files
+│   ├── itest/         # 59 files
 │   │   ├── externalstubbin/                        # 3 files
 │   │   │   ├── main.go
 │   │   │   ├── pluginsvc.go
@@ -1785,6 +1785,7 @@ mellifera/
 │   │   │       └── main.go
 │   │   ├── accounts_ac_matrix_test.go
 │   │   ├── accounts_joint_test.go
+│   │   ├── adult_gate_ac_matrix_test.go
 │   │   ├── dynamic_filters_joint_test.go
 │   │   ├── element_hermetic_e2e_test.go
 │   │   ├── element_parsers_test.go
@@ -1976,7 +1977,7 @@ mellifera/
 │       │   └── openapi.yaml
 │       ├── dist/               # 3 files
 │       │   ├── assets/     # 2 files
-│       │   │   ├── index-BHNOJ0FR.js
+│       │   │   ├── index-CMDyyEdp.js
 │       │   │   └── index-CoiO5pv9.css
 │       │   └── index.html
 │       ├── apk.go
@@ -2292,7 +2293,7 @@ mellifera/
 
 ## Generated artifacts
 
-- `.tmp/.source_map.json` — source map (files=724; auto-built on miss/stale by `wf index` consumers)
+- `.tmp/.source_map.json` — source map (files=725; auto-built on miss/stale by `wf index` consumers)
 - `.tmp/.project_context.json` — ABSENT (placeholder; context-derived fields unset — run /analyze)
 
 ## File Counts
@@ -2356,7 +2357,7 @@ mellifera/
 | cmd/ | 38 |
 | cmd/mellifera/ | 38 |
 | docs/ | 12 |
-| internal/ | 357 |
+| internal/ | 358 |
 | internal/access/ | 5 |
 | internal/api/ | 91 |
 | internal/api/testdata/ | 3 |
@@ -2367,7 +2368,7 @@ mellifera/
 | internal/browse/ | 7 |
 | internal/enrich/ | 43 |
 | internal/identity/ | 13 |
-| internal/itest/ | 58 |
+| internal/itest/ | 59 |
 | internal/itest/externalstubbin/ | 3 |
 | internal/itest/testdata/ | 1 |
 | internal/itest/testdata/element-parser/ | 1 |

@@ -77,12 +77,15 @@ The OpenAPI spec SHALL be code-generated from handler annotations (swag) — nev
 
 The API SHALL expose `GET /api/v1/libraries` (admin+client) returning every
 library VISIBLE TO THE CALLER via `store.ListLibraries` as
-`{items:[{id, module_id, root_path, display_name, description}]}` where
-`description` is the library's human description (empty string when unset).
-A user principal's listing SHALL contain exactly the union of its groups'
+`{items:[{id, module_id, root_path, display_name, description, restricted}]}`
+where `description` is the library's human description (empty string when
+unset) and `restricted` is the additive adult-gate flag (false for every
+library a non-admin caller can see — a restricted library never reaches
+their listing at all). A user principal's listing SHALL contain exactly the
+union of its groups'
 member Collections — an invisible library is indistinguishable from a
 nonexistent one; legacy principals and admin-role users keep the full
-listing.
+non-restricted listing.
 
 #### Scenario: Listing created libraries
 
@@ -101,6 +104,11 @@ go test ./internal/api -run TestLibraryListDescription
 
 - **WHEN** a user whose groups carry libraries 1 and 3 calls `GET /api/v1/libraries` on a four-library server
 - **THEN** the response lists exactly libraries 1 and 3 — no 403, no empty-marker for the hidden pair
+
+#### Scenario: The admin listing echoes the restricted flag
+
+- **WHEN** an admin lists libraries after flagging one restricted
+- **THEN** the flagged entry carries `restricted: true` and the others false — and no non-admin caller ever observes a `restricted: true` entry, because such libraries never reach their listing
 
 ### Requirement: Item detail endpoint
 
@@ -178,8 +186,10 @@ documented as OS-mounted) POSTing `{module_id, root_path, display_name,
 description}` to `POST /api/v1/libraries`; and an **edit overlay** per row —
 opened by Edit, rendering Name (input), Type (read-only, fixed at creation),
 Description (input), Root folder (read-only monospace with the identity warning
-"moving the root re-identifies all items") — submitting
-`PATCH /api/v1/libraries/{id}` with `{display_name, description}`. The overlay
+"moving the root re-identifies all items"), and a Restricted switch (the
+adult-gate flag; on means only admin principals ever see the collection) —
+submitting
+`PATCH /api/v1/libraries/{id}` with `{display_name, description, restricted?}`. The overlay
 SHALL surface canonical errors inline (400 for an immutable-field attempt, 404
 unknown) without auto-retry. The panel SHALL NOT render a plugin/enrich status
 section.
@@ -236,6 +246,11 @@ test ! -e web/src/pages/admin/Status.tsx
 ! grep -rn "admin/status" web/src/pages/admin/
 ```
 <!-- /wf:probe -->
+
+#### Scenario: The edit overlay flips the restricted switch
+
+- **WHEN** the admin opens a row's edit overlay, toggles Restricted on, and submits; then a device token lists libraries
+- **THEN** the PATCH carried the restricted field, the row's stored flag reads true on the next admin fetch, and the collection vanishes from the device's listing on its very next request (no restart — viewers resolve per request)
 
 ### Requirement: Scan triggering from the admin panel
 

@@ -1862,7 +1862,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "the resolved grant: visible flag, granting groups with positions, the full visible set, chain mutes",
+                        "description": "the resolved grant: visible flag, granting groups with positions, the restricted-floor marker, the full visible set, chain mutes",
                         "schema": {
                             "$ref": "#/definitions/api.adminVisibilityExplain"
                         }
@@ -3204,7 +3204,7 @@
                 "tags": [
                     "libraries"
                 ],
-                "summary": "Depth-1 folder prefixes and item counts for a library",
+                "summary": "Folder prefixes and item counts for a library",
                 "operationId": "library-folders",
                 "parameters": [
                     {
@@ -3213,6 +3213,12 @@
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "folder depth (default 1; non-integer or negative falls back to 1; capped at 5)",
+                        "name": "depth",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -4792,6 +4798,9 @@
                 "library_id": {
                     "type": "integer"
                 },
+                "restricted_floor": {
+                    "type": "boolean"
+                },
                 "user_id": {
                     "type": "integer"
                 },
@@ -5301,6 +5310,9 @@
                 },
                 "naming_group_style": {
                     "type": "string"
+                },
+                "restricted": {
+                    "type": "boolean"
                 },
                 "root_path": {
                     "type": "string"
@@ -6104,6 +6116,9 @@
                     "items": {
                         "type": "string"
                     }
+                },
+                "restricted": {
+                    "type": "boolean"
                 },
                 "root_path": {
                     "type": "string"

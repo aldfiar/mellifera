@@ -37,6 +37,11 @@ list — never an error. A photo library SHALL return an empty facet list
 (honest absence). Facet serving SHALL be visibility-conjunct to the calling
 viewer — a library outside the caller's visible set serves like every other
 denied library-scoped view: no counts, no keys, no existence leak. The
+restricted floor composes before counting: a non-admin caller's visible set
+excludes restricted libraries, so their documents contribute nothing to any
+served facet count, and a genre carried ONLY by restricted documents yields
+no chip anywhere (counted zero → omitted — the shipped zero-omission law
+holding by mechanism). The
 serving order SHALL stay count descending, value ascending within a tie, and
 each facet carries the declared param its module names (the trio their
 canonical params).
@@ -90,6 +95,11 @@ canonical params).
   values on any document in the library
 - **THEN** the response is 200 with an empty facet list — the same honest
   emptiness as a photo library, never an error body
+
+#### Scenario: A restricted-only genre yields no chip
+
+- **WHEN** a non-admin caller fetches a visible library's facets while a genre value exists only in a restricted library's documents
+- **THEN** no chip carries that value — restricted documents contribute zero to every served count and a zero-count value is omitted — while the admin caller's facet set includes it
 
 ### Requirement: Facet filtering on collection listings
 

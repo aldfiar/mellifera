@@ -25,7 +25,10 @@
 > tmdb-enrichment** (the two new routes + the aggregate's secret verdicts/
 > redaction only — the file's total-path reconciliation is a separately
 > seeded docs pass; the committed openapi carries 69 paths while §2's
-> narrative still lags); the per-feature records live in git history
+> narrative still lags); re-actualized 2026-12-02 for adult-gate-rebase
+> (the PATCH `restricted` floor + the visibility-explain surface — still
+> partial, the path-count reconciliation remains the seeded docs pass);
+> the per-feature records live in git history
 > and `openspec/changes/archive/`.
 
 ## 1. Surfaces and authentication
@@ -131,6 +134,15 @@ chain is the floor); an unknown or non-parser plugin id (serves neither
 `scanner` nor `metadata_source`) is `400` via the `Deps.PluginCapabilities`
 closure; validation runs BEFORE any write, so a rejected body leaves the row
 and chain untouched. A nil `parsers` field changes nothing.
+
+Optional `restricted` (adult-gate-rebase): the per-library visibility floor.
+`true` marks the library restricted — an admin viewer sees it everywhere;
+every non-admin viewer (user or legacy device, in account and zero-user modes
+alike) gets the same unknown-`404`/empty answers as for a library that does
+not exist, and group grants do NOT lift the floor. An absent field stays
+unchanged; an explicit `false` clears it. Library responses carry the flag
+(`restricted` on the library DTO). Diagnostic:
+`GET /api/v1/admin/visibility-explain` reports `restricted_floor`.
 
 ### `GET /api/v1/libraries/{id}/summary` — items count + last update
 
@@ -466,6 +478,30 @@ serve-side (see the aggregate note below). Behavior:
 > handshake declarations keep today's row shape byte-identically. The
 > endpoint stays read-only. (This reference's per-route reconciliation of the
 > remaining admin/browse surfaces is a separately seeded docs pass.)
+
+### `GET /api/v1/admin/visibility-explain` — explain a user's visibility over a library (admin-only)
+
+The accounts spec's "silent-nothing antidote": `?user_id=&library_id=` (both
+required integers; missing/non-integer `400`, unknown user `404`) answers
+WHY the named user sees or does not see the named library, computed by the
+SAME `identity.ResolveViewer` a request from that user rides (one
+resolution, never a second derivation):
+
+```json
+{ "user_id": 2, "library_id": 7, "visible": false,
+  "granting_groups": [{"group_id": 3, "group_name": "adult", "position": 0}],
+  "restricted_floor": true, "visible_library_ids": [1, 2],
+  "chain_mutes": {} }
+```
+
+An unknown LIBRARY is NOT a `404` — it answers `visible:false` with empty
+facts exactly like an uncarried grant (the resolved intersection cannot
+distinguish a deleted row from an uncarried grant, and the explain mirrors
+the viewer's truth). The `restricted_floor` marker (adult-gate-rebase)
+separates the two invisible shapes: a granted-but-restricted library names
+its carrying groups AND sets `restricted_floor` (the floor hides the row
+without touching its grant rows); a truly uncarried or deleted library keeps
+the empty grant list and `restricted_floor:false`.
 
 ## 3. Error model
 

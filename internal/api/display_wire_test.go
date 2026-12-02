@@ -27,7 +27,7 @@ func displayWireAPI(t *testing.T) (http.Handler, *store.Store, int64, store.Seri
 	if err != nil {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
-	if _, err := st.UpdateLibrary(ctx, libID, nil, nil, nil, nil,
+	if _, err := st.UpdateLibrary(ctx, libID, nil, nil, nil, nil, nil,
 		strPtr("{title} · S{season}E{episode}")); err != nil {
 		t.Fatalf("UpdateLibrary naming options: %v", err)
 	}
