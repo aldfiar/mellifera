@@ -138,11 +138,14 @@ Constant-time aggregate (no row scan): `200 OK` with
 `{"library_id":1,"items":12,"updated_at":"2026-10-08T10:00:00Z"}` (`updated_at`
 is `""` for a library with no items); `404` for an unknown library.
 
-### `GET /api/v1/libraries/{id}/folders` — depth-1 folder prefixes
+### `GET /api/v1/libraries/{id}/folders` — folder prefixes
 
-`200 OK` with `{"folders":[{"path":"Season 1","items":8},{"path":"","items":3}]}`
+Optional `depth` query param (integer, default `1`; absent, non-integer, or
+negative ⇒ `1`; capped at `5`). `depth=1` returns
+`{"folders":[{"path":"Season 1","items":8},{"path":"","items":3}]}`
 — depth-1 subfolder prefixes path-sorted with item counts; top-level files
-report `path:""`; `404` for an unknown library.
+report `path:""`. `depth=N > 1` descends N levels via recursive CTE —
+shallow files group under their folder segment. `404` for an unknown library.
 
 ### `GET /api/v1/items?library={id}&status=&limit=&offset=` — list/filter items
 
