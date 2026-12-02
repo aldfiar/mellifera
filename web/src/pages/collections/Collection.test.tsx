@@ -9,6 +9,7 @@ import Collection, {
   parsedChips,
 } from "@/pages/collections/Collection";
 import type {
+  FacetDTO,
   ItemDTO,
   MetadataAbout,
   LibraryDTO,
@@ -27,6 +28,9 @@ import { TOKEN_KEY } from "@/lib/auth";
 // - the photos body's folder-chip row (folders endpoint) and its SERVER-side
 //   filter round-trip: a chip click sends path_prefix/top_level on /items and
 //   renders exactly the served page (never a client-side post-filter).
+// - the movies body's folder lane: the depth-2 folders read, a path_prefix
+//   pick that restarts paging, and its conjunctive composition with the
+//   facet params on the ONE /items request.
 // (title precedence, the episode-flow round-trip hitting the episodes
 // endpoint once) with its empty and error states, and the INV-no-filenames
 // surface rules (no raw filename anywhere; floors per surface). Layout itself
@@ -96,10 +100,15 @@ function item(
 // fetchWith — a URL-dispatched fetch mock (verbatim from Home.test.tsx):
 // handlers maps a URL substring to the response factory; earlier entries win.
 // Anything unmatched REJECTS — an off-contract call (e.g. /series from the
-// serial fallthrough) fails the test loudly.
-function fetchWith(handlers: Record<string, () => Promise<Response>>) {
+// serial fallthrough) fails the test loudly. `calls`, when given, collects
+// every request URL for seam assertions (the fetchSeam idiom).
+function fetchWith(
+  handlers: Record<string, () => Promise<Response>>,
+  calls?: string[],
+) {
   return vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
     const url = String(input);
+    calls?.push(url);
     for (const [fragment, respond] of Object.entries(handlers)) {
       if (url.includes(fragment)) {
         return respond();
@@ -257,6 +266,162 @@ describe("Collection — tv body (box 5.2)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
     expect(await screen.findByText("Film 0")).toBeDefined();
+  });
+});
+
+describe("Collection — movies folder lane (library-folder-depth 1.3)", () => {
+  // The depth-2 folders read's served shape: second-level prefixes with their
+  // counts (vr/japan under vr, japan beside it). Labels are the SERVED bytes.
+  const FOLDERS2 = [
+    { path: "vr", items: 2 },
+    { path: "vr/japan", items: 1 },
+    { path: "japan", items: 1 },
+  ];
+  const folderSeam = (): Record<string, () => Promise<Response>> => ({
+    // Before headerSeam's generic "/api/v1/libraries" — substring match,
+    // earlier entries win.
+    "/api/v1/libraries/1/folders?depth=2": () =>
+      Promise.resolve(jsonResponse(200, { folders: FOLDERS2 })),
+    ...headerSeam("tv", 3),
+    "/api/v1/items?library=1": () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          items: [
+            item("itm_1_m1", "tv", "vr/film.mkv", doc({ title: "Vr Film" }), "Vr Film"),
+            item("itm_1_m2", "tv", "japan/film.mkv", doc({ title: "Japan Film" }), "Japan Film"),
+          ],
+        }),
+      ),
+  });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function lastItemsUrl(list: string[]): string {
+    const found = list.filter((u) => u.includes("/api/v1/items?"));
+    expect(found.length).toBeGreaterThan(0);
+    return found[found.length - 1] ?? "";
+  }
+
+  it("fetches the folders read with depth=2 and renders the served prefixes as chips with counts", async () => {
+    const calls: string[] = [];
+    fetchWith(folderSeam(), calls);
+    renderCollection("1");
+
+    expect(await screen.findByRole("link", { name: "Vr Film" })).toBeDefined();
+    // The depth-2 read rode the request…
+    expect(
+      calls.filter((u) => u.includes("/api/v1/libraries/1/folders?depth=2")).length,
+    ).toBeGreaterThan(0);
+    // …and the chips are the served bytes verbatim, counts included.
+    expect(screen.getByRole("button", { name: "All" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "vr 2" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "vr/japan 1" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "japan 1" })).toBeDefined();
+  });
+
+  it("a folder pick sends path_prefix on /items server-side and restarts paging at offset 0; All resets", async () => {
+    const page = (offset: number, count: number): { items: ItemDTO[] } => ({
+      items: Array.from({ length: count }, (_, i) =>
+        item(
+          `itm_1_${offset + i}`,
+          "tv",
+          `Movies/film_${offset + i}.mkv`,
+          doc({ title: `Film ${offset + i}` }),
+          `Film ${offset + i}`,
+        ),
+      ),
+    });
+    const calls: string[] = [];
+    fetchWith(
+      {
+        // Earlier entries win: the folder-filtered page, the unfiltered 50-row
+        // page and the offset page BEFORE folderSeam's generic items read.
+        "/api/v1/items?library=1&path_prefix=vr&limit=50&offset=0": () =>
+          Promise.resolve(
+            jsonResponse(200, {
+              items: [
+                item("itm_1_vr", "tv", "vr/only.mkv", doc({ title: "Vr Only" }), "Vr Only"),
+              ],
+            }),
+          ),
+        "/api/v1/items?library=1&limit=50&offset=0": () =>
+          Promise.resolve(jsonResponse(200, page(0, 50))),
+        "offset=50": () => Promise.resolve(jsonResponse(200, page(50, 10))),
+        ...folderSeam(),
+      },
+      calls,
+    );
+    renderCollection("1");
+
+    await screen.findByText("Film 0");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Film 59")).toBeDefined();
+
+    // Pick vr → the request carries path_prefix (the server-side filter, the
+    // chip count's own stream) and the page restarted at offset 0.
+    fireEvent.click(screen.getByRole("button", { name: "vr 2" }));
+    expect(await screen.findByText("Vr Only")).toBeDefined();
+    const picked = lastItemsUrl(calls);
+    expect(picked).toContain("path_prefix=vr&");
+    expect(picked).toContain("offset=0");
+
+    // All resets to the unfiltered stream.
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(await screen.findByText("Film 0")).toBeDefined();
+    expect(lastItemsUrl(calls).includes("path_prefix")).toBe(false);
+  });
+
+  it("a facet chip picked after a folder pick composes CONJUNCTIVELY on ONE request", async () => {
+    const GENRE: FacetDTO = {
+      key: "genres",
+      param: "genre",
+      values: [{ value: "drama", count: 1 }],
+    };
+    const calls: string[] = [];
+    fetchWith(
+      {
+        "/api/v1/libraries/1/facets": () =>
+          Promise.resolve(jsonResponse(200, { facets: [GENRE] })),
+        // Earlier entries win: the composed (folder AND facet) request and the
+        // folder-only request BEFORE folderSeam's generic items read.
+        "/api/v1/items?library=1&path_prefix=vr&genre=drama&limit=50&offset=0": () =>
+          Promise.resolve(
+            jsonResponse(200, {
+              items: [
+                item("itm_1_d", "tv", "vr/drama.mkv", doc({ title: "Vr Drama" }), "Vr Drama"),
+              ],
+            }),
+          ),
+        "/api/v1/items?library=1&path_prefix=vr&limit=50&offset=0": () =>
+          Promise.resolve(
+            jsonResponse(200, {
+              items: [
+                item("itm_1_vr", "tv", "vr/only.mkv", doc({ title: "Vr Only" }), "Vr Only"),
+              ],
+            }),
+          ),
+        ...folderSeam(),
+      },
+      calls,
+    );
+    renderCollection("1");
+
+    await screen.findByText("Vr Film");
+    fireEvent.click(screen.getByRole("button", { name: "vr 2" }));
+    expect(await screen.findByText("Vr Only")).toBeDefined();
+
+    // Facet on top of the folder: both params on the latest request.
+    fireEvent.click(screen.getByRole("button", { name: /drama/ }));
+    expect(await screen.findByText("Vr Drama")).toBeDefined();
+    const composed = lastItemsUrl(calls);
+    expect(composed).toContain("path_prefix=vr&");
+    expect(composed).toContain("genre=drama");
+    expect(composed).toContain("offset=0");
   });
 });
 

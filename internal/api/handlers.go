@@ -157,8 +157,8 @@ type librarySummaryResponse struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-// folderDTO is one depth-1 folder prefix + its item count; top-level files
-// report Path "".
+// folderDTO is one folder prefix + its item count at the requested depth;
+// top-level files report Path "".
 type folderDTO struct {
 	Path  string `json:"path"`
 	Items int64  `json:"items"`
@@ -168,6 +168,15 @@ type folderDTO struct {
 type libraryFoldersResponse struct {
 	Folders []folderDTO `json:"folders"`
 }
+
+// Folder-depth bounds for GET /libraries/{id}/folders: unlike the item-page
+// limit a bad depth is NOT a 400 — the aggregate is well-defined at depth 1,
+// so malformed input silently falls back to the default instead of hiding a
+// client bug behind an error the rail can't render.
+const (
+	foldersDefaultDepth = 1
+	foldersMaxDepth     = 5
+)
 
 // Progress listing defaults (web-ui-phase-3): a smaller page than the item
 // tables; unlike parsePagination a PRESENT non-integer limit is a 400 (the
@@ -559,14 +568,17 @@ func (a *app) librarySummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, librarySummaryResponse{LibraryID: id, Items: items, UpdatedAt: updatedAt})
 }
 
-// libraryFolders: {id} → store.LibraryFolders → libraryFoldersResponse; the
-// depth-1 aggregate runs in SQL; missing id → 404, non-integer id → 400.
+// libraryFolders: {id} + ?depth= → store.LibraryFolders →
+// libraryFoldersResponse; the aggregate runs in SQL; missing id → 404,
+// non-integer id → 400. The depth law: absent ?depth= is depth 1, a
+// non-integer or negative value falls back to 1, above 5 clamps to 5.
 //
-// @Summary      Depth-1 folder prefixes and item counts for a library
+// @Summary      Folder prefixes and item counts for a library
 // @Tags         libraries
 // @ID           library-folders
 // @Router       /libraries/{id}/folders [get]
-// @Param        id path int true "library id"
+// @Param        id    path int    true  "library id"
+// @Param        depth query int    false "folder depth (default 1; non-integer or negative falls back to 1; capped at 5)"
 // @Success      200 {object} libraryFoldersResponse
 // @Failure      400 {object} errorBody
 // @Failure      404 {object} errorBody
@@ -577,8 +589,14 @@ func (a *app) libraryFolders(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "library id must be an integer", false)
 		return
 	}
+	depth := foldersDefaultDepth
+	if q := r.URL.Query().Get("depth"); q != "" {
+		if n, err := strconv.Atoi(q); err == nil && n >= foldersDefaultDepth {
+			depth = min(n, foldersMaxDepth)
+		}
+	}
 	v, ctx := a.viewerFor(r)
-	folders, err := a.deps.Store.LibraryFolders(ctx, id, v)
+	folders, err := a.deps.Store.LibraryFolders(ctx, id, depth, v)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "not_found", "library "+chi.URLParam(r, "id")+" not found", false)

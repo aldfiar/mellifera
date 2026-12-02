@@ -6,8 +6,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/mellifera/mellifera/internal/access"
@@ -446,5 +448,105 @@ func TestLibraryChain(t *testing.T) {
 		if len(got) != 0 {
 			t.Fatalf("removed library = %v, want empty (orphan-tolerant read)", got)
 		}
+	})
+}
+
+// TestLibraryFolders covers the folder aggregation's depth law: depth 1 is
+// byte-identical to the pre-change literal ("" bucket for top-level files,
+// one entry per first-level prefix), depth N>1 groups by the first
+// min(N, slash-count) segments so a file shallower than the requested depth
+// groups under ALL its folder segments (never a singleton per file), and a
+// depth below 1 behaves as 1.
+func TestLibraryFolders(t *testing.T) {
+	ctx := context.Background()
+
+	// The multi-class fixture: two second-level classes, one loose
+	// first-level file, one top-level file.
+	seedVR := func(t *testing.T) (s *Store, libID int64) {
+		t.Helper()
+		s = openStore(t)
+		libID, err := s.CreateLibrary(ctx, "video", "/data/vr", "VR")
+		if err != nil {
+			t.Fatalf("CreateLibrary: %v", err)
+		}
+		put := func(p string) {
+			t.Helper()
+			if err := s.PutItem(ctx, Item{
+				ID: p, ModuleID: "video", LibraryID: libID, FileID: p,
+				RelativePath: p, MediaType: "video",
+				Document: json.RawMessage(`{}`), SchemaVersion: 1, Status: "ready",
+			}); err != nil {
+				t.Fatalf("PutItem %s: %v", p, err)
+			}
+		}
+		put("vr/japan-style/one.mp4")
+		put("vr/japan-style/two.mp4")
+		put("vr/euro/one.mp4")
+		put("vr/loose.mp4")
+		put("top.mp4")
+		return s, libID
+	}
+
+	assertFolders := func(t *testing.T, s *Store, libID int64, depth int, want []FolderCount) {
+		t.Helper()
+		got, err := s.LibraryFolders(ctx, libID, depth, access.System())
+		if err != nil {
+			t.Fatalf("LibraryFolders(depth=%d): %v", depth, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("LibraryFolders(depth=%d) = %+v, want %+v (path-ordered)", depth, got, want)
+		}
+	}
+
+	t.Run("depth_1_byte_identical_to_prechange_literal", func(t *testing.T) {
+		s, libID := seedVR(t)
+		assertFolders(t, s, libID, 1, []FolderCount{{Path: "", Items: 1}, {Path: "vr", Items: 4}})
+	})
+
+	t.Run("depth_2_groups_second_level", func(t *testing.T) {
+		s, libID := seedVR(t)
+		assertFolders(t, s, libID, 2, []FolderCount{
+			{Path: "", Items: 1},
+			{Path: "vr", Items: 1},
+			{Path: "vr/euro", Items: 1},
+			{Path: "vr/japan-style", Items: 2},
+		})
+	})
+
+	t.Run("depth_above_every_path_stops_at_the_files_folders", func(t *testing.T) {
+		s, libID := seedVR(t)
+		assertFolders(t, s, libID, 9, []FolderCount{
+			{Path: "", Items: 1},
+			{Path: "vr", Items: 1},
+			{Path: "vr/euro", Items: 1},
+			{Path: "vr/japan-style", Items: 2},
+		})
+	})
+
+	// The shallow-file rule in isolation: loose vr/*.mp4 files share the
+	// "vr" entry at depth 2 — never one singleton entry per file.
+	t.Run("shallow_file_groups_under_all_its_folders", func(t *testing.T) {
+		s := openStore(t)
+		libID, err := s.CreateLibrary(ctx, "video", "/data/vr-loose", "VR Loose")
+		if err != nil {
+			t.Fatalf("CreateLibrary: %v", err)
+		}
+		for _, p := range []string{"vr/a.mp4", "vr/b.mp4"} {
+			if err := s.PutItem(ctx, Item{
+				ID: p, ModuleID: "video", LibraryID: libID, FileID: p,
+				RelativePath: p, MediaType: "video",
+				Document: json.RawMessage(`{}`), SchemaVersion: 1, Status: "ready",
+			}); err != nil {
+				t.Fatalf("PutItem %s: %v", p, err)
+			}
+		}
+		assertFolders(t, s, libID, 2, []FolderCount{{Path: "vr", Items: 2}})
+	})
+
+	t.Run("depth_below_1_behaves_as_1", func(t *testing.T) {
+		s, libID := seedVR(t)
+		want := []FolderCount{{Path: "", Items: 1}, {Path: "vr", Items: 4}}
+		assertFolders(t, s, libID, 0, want)
+		assertFolders(t, s, libID, -3, want)
 	})
 }

@@ -1098,6 +1098,13 @@ function usePagedItems(
 // here. A chip pick is server-side (the params ride the request) and
 // restarts the page at offset 0, like a folder switch.
 //
+// Folder chips (the PhotosBody lane): a depth-2 folders read feeds an All
+// chip plus one chip per served prefix (the label is the path as served).
+// A pick rides usePagedItems' existing folder arg — path_prefix / top_level
+// on the SAME /items request the facet params ride, never a client-side
+// post-filter — and restarts the page at offset 0. The two lanes compose
+// conjunctively: both ride the one request.
+//
 // Exported for FacetChips' wiring tests (the fetch-seam assertions run
 // against this body directly).
 export function MoviesBody(props: {
@@ -1106,12 +1113,18 @@ export function MoviesBody(props: {
   refreshSources?: RefreshSourceBinding[];
 }): ReactElement {
   const [facets, setFacets] = useState<FacetSelection>({});
+  const [folder, setFolder] = useState<string | null>(null);
   const facetsQuery = useLibraryFacets(props.libraryId);
+  const folders = useLibraryFolders(props.libraryId, 2);
   const { query, items, offset, prev, next, reset } = usePagedItems(
     props.libraryId,
-    null,
+    folder,
     facets,
   );
+  const pickFolder = (path: string | null): void => {
+    setFolder(path);
+    reset();
+  };
   const toggleFacet = (param: string, value: string): void => {
     setFacets((cur) => {
       const nextSelection = { ...cur };
@@ -1126,9 +1139,27 @@ export function MoviesBody(props: {
   };
   const filtered = Object.keys(facets).length > 0;
 
-  // The chip lane renders in EVERY body state (loading/error/empty/grid): it
-  // is the control driving the listing's query — unmounting it behind the
-  // refetch it triggered would strand the operator mid-interaction.
+  // The chip lanes render in EVERY body state (loading/error/empty/grid):
+  // they are the controls driving the listing's query — unmounting either
+  // behind the refetch it triggered would strand the operator mid-interaction.
+  const folderLane = (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by folder">
+      <FolderChip
+        label="All"
+        active={folder === null}
+        onClick={() => pickFolder(null)}
+      />
+      {(folders.data?.folders ?? []).map((f) => (
+        <FolderChip
+          key={f.path}
+          label={f.path === "" ? "Top level" : f.path}
+          count={f.items}
+          active={folder === f.path}
+          onClick={() => pickFolder(f.path)}
+        />
+      ))}
+    </div>
+  );
   const facetLane = (
     <FacetChips
       facets={facetsQuery.data?.facets}
@@ -1141,6 +1172,7 @@ export function MoviesBody(props: {
   if (query.isLoading) {
     return (
       <section className="flex flex-col gap-3">
+        {folderLane}
         {facetLane}
         <LoadingState label="Loading items…" />
       </section>
@@ -1149,6 +1181,7 @@ export function MoviesBody(props: {
   if (query.error) {
     return (
       <section className="flex flex-col gap-3">
+        {folderLane}
         {facetLane}
         <ErrorState error={query.error as ApiError} onRetry={query.refetch} />
       </section>
@@ -1157,6 +1190,7 @@ export function MoviesBody(props: {
   if (items.length === 0 && offset === 0) {
     return (
       <section className="flex flex-col gap-3">
+        {folderLane}
         {facetLane}
         <EmptyState
           message={
@@ -1171,6 +1205,7 @@ export function MoviesBody(props: {
 
   return (
     <section className="flex flex-col gap-3">
+      {folderLane}
       {facetLane}
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {items.map((item, index) => (

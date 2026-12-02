@@ -34,7 +34,7 @@ type Library struct {
 	CreatedAt         time.Time
 }
 
-// FolderCount is one depth-1 relative-path prefix of a library's items with the
+// FolderCount is one relative-path prefix of a library's items with the
 // number of items under it. Top-level files report Path "" (LibraryFolders).
 type FolderCount struct {
 	Path  string
@@ -186,16 +186,9 @@ func (s *Store) LibrarySummary(ctx context.Context, id int64, v access.Viewer) (
 	return items, updatedAt, nil
 }
 
-// LibraryFolders aggregates the library's items into depth-1 relative-path
-// prefixes entirely in SQL (no documents loaded): the prefix is the text before
-// the first '/', "" for top-level files. Rows are path-ordered; the count
-// excludes deleted items (same literal carve-out as LibrarySummary). A missing
-// — or viewer-hidden — library yields a wrapped sql.ErrNoRows.
-func (s *Store) LibraryFolders(ctx context.Context, id int64, v access.Viewer) ([]FolderCount, error) {
-	if err := libraryVisible(ctx, s.db, id, v); err != nil {
-		return nil, err
-	}
-	rows, err := s.db.QueryContext(ctx, `
+// libraryFoldersSQL is the depth-1 prefix literal, kept byte-identical to the
+// pre-depth form: depth 1 is the photos behavior's regression-free floor.
+const libraryFoldersSQL = `
 SELECT CASE WHEN instr(relative_path, '/') = 0
             THEN ''
             ELSE substr(relative_path, 1, instr(relative_path, '/') - 1)
@@ -204,7 +197,57 @@ SELECT CASE WHEN instr(relative_path, '/') = 0
 FROM items
 WHERE library_id = ? AND status <> 'deleted'
 GROUP BY prefix
-ORDER BY prefix`, id)
+ORDER BY prefix`
+
+// libraryFoldersDepthSQL groups by the first min(depth, slash-count) segments
+// of relative_path: the recursive walk consumes one folder segment per step
+// (only while the remainder still contains a separator, and at most depth
+// steps), so a file shallower than the requested depth stops under ALL its
+// folder segments and a top-level file never leaves the "" bucket. The
+// per-item MAX(k) row is the deepest reached step — its bare acc column is
+// that item's prefix by SQLite's bare-column-with-max law.
+const libraryFoldersDepthSQL = `
+WITH RECURSIVE walk(id, acc, rest, k) AS (
+  SELECT id, '', relative_path, 0
+  FROM items
+  WHERE library_id = ? AND status <> 'deleted'
+  UNION ALL
+  SELECT walk.id,
+         walk.acc || CASE WHEN walk.acc = '' THEN '' ELSE '/' END
+             || substr(walk.rest, 1, instr(walk.rest, '/') - 1),
+         substr(walk.rest, instr(walk.rest, '/') + 1),
+         walk.k + 1
+  FROM walk
+  WHERE walk.k < ? AND instr(walk.rest, '/') > 0
+)
+SELECT prefix, COUNT(*) AS items
+FROM (SELECT id, acc AS prefix, MAX(k) AS k FROM walk GROUP BY id)
+GROUP BY prefix
+ORDER BY prefix`
+
+// LibraryFolders aggregates the library's items into relative-path prefixes
+// entirely in SQL (no documents loaded). The depth law: depth 1 groups by the
+// text before the first '/', "" for top-level files (the pre-change literal);
+// depth N>1 groups by the first min(N, slash-count) segments of relative_path,
+// so a file shallower than the requested depth groups under ALL its folder
+// segments — loose "vr/x.mp4" lands in the "vr" entry, never a singleton per
+// file — and a depth below 1 behaves as 1. Rows are path-ordered; the count
+// excludes deleted items (same literal carve-out as LibrarySummary). A missing
+// — or viewer-hidden — library yields a wrapped sql.ErrNoRows.
+func (s *Store) LibraryFolders(ctx context.Context, id int64, depth int, v access.Viewer) ([]FolderCount, error) {
+	if err := libraryVisible(ctx, s.db, id, v); err != nil {
+		return nil, err
+	}
+	if depth < 1 {
+		depth = 1
+	}
+	query := libraryFoldersSQL
+	args := []any{id}
+	if depth > 1 {
+		query = libraryFoldersDepthSQL
+		args = append(args, depth)
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: library %d folders: %w", id, err)
 	}
