@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -765,5 +766,179 @@ func TestFacetDocsGrainCorpusLeg(t *testing.T) {
 	}
 	if !strings.Contains(string(id[0]), "DakotaQ") && !strings.Contains(string(id[1]), "DakotaQ") {
 		t.Fatalf("corpus items docs lost the cast-bearing doc: %v", id)
+	}
+}
+
+// facetCountHandDocs filters one library's live rows back out of the store to
+// the named paths, in the walk's relative_path order — the hand-filtered doc
+// set the one-law proof counts against.
+func facetCountHandDocs(t *testing.T, st *store.Store, ctx context.Context, series bool, lib int64, paths ...string) []json.RawMessage {
+	t.Helper()
+	want := map[string]bool{}
+	for _, p := range paths {
+		want[p] = true
+	}
+	docs := []json.RawMessage{}
+	if series {
+		rows, err := st.QuerySeries(ctx, lib, "", access.System())
+		if err != nil {
+			t.Fatalf("QuerySeries: %v", err)
+		}
+		for _, r := range rows {
+			if want[r.RelativePath] {
+				docs = append(docs, r.Document)
+			}
+		}
+		return docs
+	}
+	rows, err := st.QueryItems(ctx, lib, "", "", false, browseWalkBatch, 0, access.System())
+	if err != nil {
+		t.Fatalf("QueryItems: %v", err)
+	}
+	for _, r := range rows {
+		if want[r.RelativePath] {
+			docs = append(docs, r.Document)
+		}
+	}
+	return docs
+}
+
+// facetCountGenre asserts the genres facet counts exactly the named values —
+// the non-vacuity leg: the one-law equality would hold trivially on empty.
+func facetCountGenre(t *testing.T, fs []browse.Facet, want map[string]int) {
+	t.Helper()
+	for _, f := range fs {
+		if f.Key != "genres" {
+			continue
+		}
+		got := map[string]int{}
+		for _, v := range f.Values {
+			got[v.Value] = v.Count
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("genres counts = %v, want %v", got, want)
+		}
+		return
+	}
+	t.Fatalf("genres facet absent from %v, want counts %v", fs, want)
+}
+
+// TestFacetCountsFolderScoped pins the folder-scoped facet-count walk over
+// the real store: the grain lift keeps a series AT the picked prefix (whose
+// episodes sit directly inside as items — the folder grid shows them, the
+// serial facet grain still counts the series row), rows under the prefix at
+// any depth, and top_level keeps only the "/"-free rows; rows outside and
+// tombstones count nowhere. The per-key tallying equals browse.CountFacets
+// over the hand-filtered doc set — the one tallying law — on both grains.
+func TestFacetCountsFolderScoped(t *testing.T) {
+	st, ctx, w := facetDeclarationFixture(t)
+	prefix := "vr/japan-style"
+
+	serials, err := st.CreateLibrary(ctx, "serial", "/data/folder-serial", "Serials")
+	if err != nil {
+		t.Fatalf("CreateLibrary serials: %v", err)
+	}
+	atPrefix := browsePutSeries(t, st, ctx, serials, prefix, "")
+	browsePutSeries(t, st, ctx, serials, prefix+"/Season 2", "")
+	browsePutSeries(t, st, ctx, serials, "Root.mkv", "")
+	browsePutSeries(t, st, ctx, serials, "other/Show", "")
+	browsePutSeries(t, st, ctx, serials, prefix+"/Dead", "deleted")
+	// The episode directly inside the at-prefix folder: an item, never a
+	// serial-grain facet doc — the at-prefix series folder whose episodes sit
+	// directly inside — the shape this walk exists for.
+	if err := st.PutItem(ctx, store.Item{
+		ID: "it_ep", ModuleID: "serial", LibraryID: serials, FileID: "f_ep",
+		RelativePath: prefix + "/ep01.mkv",
+		Document:     []byte(`{"sources": {"serial-parser": {"season": 1, "episode": 1}}}`),
+	}); err != nil {
+		t.Fatalf("PutItem episode: %v", err)
+	}
+
+	// Item grain: the tv module — paged QueryItems walk, implicit trio keys.
+	tvs, err := st.CreateLibrary(ctx, "tv", "/data/folder-tv", "TV")
+	if err != nil {
+		t.Fatalf("CreateLibrary tv: %v", err)
+	}
+	putItem := func(id, rel, genres string) {
+		t.Helper()
+		doc := `{"sources": {"tv-parser": {"title": "` + id + `", "description": "d", "genres": [` + genres + `]}}}`
+		if err := st.PutItem(ctx, store.Item{
+			ID: id, ModuleID: "tv", LibraryID: tvs, FileID: "f_" + id,
+			RelativePath: rel, Document: []byte(doc),
+		}); err != nil {
+			t.Fatalf("PutItem %s: %v", rel, err)
+		}
+	}
+	putItem("it_in", prefix+"/In.mkv", `"Action"`)
+	putItem("it_deep", prefix+"/nest/Deep.mkv", `"Drama"`)
+	putItem("it_out", "other/Out.mkv", `"Action"`)
+	putItem("it_loose", "Loose.mkv", `"Sci-Fi"`)
+	if err := st.PutItem(ctx, store.Item{
+		ID: "it_tdead", ModuleID: "tv", LibraryID: tvs, FileID: "f_tdead",
+		RelativePath: prefix + "/Dead.mkv", Status: "deleted",
+		Document: []byte(`{"sources": {"tv-parser": {"description": "d"}}}`),
+	}); err != nil {
+		t.Fatalf("PutItem deleted: %v", err)
+	}
+
+	serialLib := strconv.FormatInt(serials, 10)
+
+	// path_prefix on serial grain: the AT-prefix series (== form) plus the
+	// under-prefix series (any depth) — two carriers; outside rows, the
+	// tombstone, the root file, and the in-folder episode count nowhere.
+	got, err := w.FacetCounts(ctx, serials, prefix, false)
+	if err != nil {
+		t.Fatalf("FacetCounts(serials, %q): %v", prefix, err)
+	}
+	want := browse.CountFacets(w.Deps.Resolver, w.Deps.FacetKeys(serialLib), serialLib,
+		facetCountHandDocs(t, st, ctx, true, serials, prefix, prefix+"/Season 2"))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("FacetCounts(serials, %q) = %v, want the one-law tally %v", prefix, got, want)
+	}
+	facetCountGenre(t, got, map[string]int{"Action": 2, "Sci-Fi": 2})
+	_ = atPrefix // carried by the Action=2 count above
+
+	// top_level on serial grain: only the "/"-free row.
+	got, err = w.FacetCounts(ctx, serials, "", true)
+	if err != nil {
+		t.Fatalf("FacetCounts(serials, top_level): %v", err)
+	}
+	want = browse.CountFacets(w.Deps.Resolver, w.Deps.FacetKeys(serialLib), serialLib,
+		facetCountHandDocs(t, st, ctx, true, serials, "Root.mkv"))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("FacetCounts(serials, top_level) = %v, want the one-law tally %v", got, want)
+	}
+	facetCountGenre(t, got, map[string]int{"Action": 1, "Sci-Fi": 1})
+
+	tvLib := strconv.FormatInt(tvs, 10)
+
+	// path_prefix on item grain: under the folder at any depth only.
+	got, err = w.FacetCounts(ctx, tvs, prefix, false)
+	if err != nil {
+		t.Fatalf("FacetCounts(tv, %q): %v", prefix, err)
+	}
+	want = browse.CountFacets(w.Deps.Resolver, w.Deps.FacetKeys(tvLib), tvLib,
+		facetCountHandDocs(t, st, ctx, false, tvs, prefix+"/In.mkv", prefix+"/nest/Deep.mkv"))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("FacetCounts(tv, %q) = %v, want the one-law tally %v", prefix, got, want)
+	}
+	facetCountGenre(t, got, map[string]int{"Action": 1, "Drama": 1})
+
+	// top_level on item grain: only the "/"-free row.
+	got, err = w.FacetCounts(ctx, tvs, "", true)
+	if err != nil {
+		t.Fatalf("FacetCounts(tv, top_level): %v", err)
+	}
+	want = browse.CountFacets(w.Deps.Resolver, w.Deps.FacetKeys(tvLib), tvLib,
+		facetCountHandDocs(t, st, ctx, false, tvs, "Loose.mkv"))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("FacetCounts(tv, top_level) = %v, want the one-law tally %v", got, want)
+	}
+	facetCountGenre(t, got, map[string]int{"Sci-Fi": 1})
+
+	// A vanished library: the whole-walk floor — empty non-nil facets, no
+	// error (counts are browsing aids, never a 500).
+	if got, err = w.FacetCounts(ctx, 99999, prefix, false); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("FacetCounts(unknown lib) = %v, %v; want empty non-nil facets, nil error", got, err)
 	}
 }

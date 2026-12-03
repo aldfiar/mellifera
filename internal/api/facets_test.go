@@ -77,7 +77,7 @@ var facetTrioVocab = map[string]string{"genre": "genres", "kind": "kind", "statu
 
 // newFacetsAPI builds the router over a fresh serial library with the facet
 // closures injected (nil = the not-wired floor), the newRecsAPI posture.
-func newFacetsAPI(t *testing.T, lf func(int64) ([]string, []string, [][]string, [][]int), vocab func(int64) map[string]string, fid func(context.Context, int64, map[string]string) (map[string]bool, map[string]bool, error)) (http.Handler, *store.Store, int64) {
+func newFacetsAPI(t *testing.T, lf func(int64) ([]string, []string, [][]string, [][]int), ff func(context.Context, int64, string, bool) ([]string, []string, [][]string, [][]int), vocab func(int64) map[string]string, fid func(context.Context, int64, map[string]string) (map[string]bool, map[string]bool, error)) (http.Handler, *store.Store, int64) {
 	t.Helper()
 	st := openAPIStore(t)
 	h := New(Deps{
@@ -87,6 +87,7 @@ func newFacetsAPI(t *testing.T, lf func(int64) ([]string, []string, [][]string, 
 			return ModulePresentation{SourceChain: []titleSourceBinding{{ID: recsMetaNS, Enabled: true}}}, nil
 		},
 		LibraryFacets: lf,
+		FolderFacets:  ff,
 		FacetParams:   vocab,
 		FacetIDs:      fid,
 	})
@@ -124,7 +125,7 @@ func TestFacetsRoute(t *testing.T) {
 	serve := func(keys, params []string, values [][]string, counts [][]int) (http.Handler, *store.Store, int64) {
 		return newFacetsAPI(t,
 			func(int64) ([]string, []string, [][]string, [][]int) { return keys, params, values, counts },
-			nil, nil,
+			nil, nil, nil,
 		)
 	}
 
@@ -293,11 +294,188 @@ func TestFacetsRoute(t *testing.T) {
 	})
 
 	t.Run("nil_closure_is_503", func(t *testing.T) {
-		h, _, lib := newFacetsAPI(t, nil, nil, nil)
+		h, _, lib := newFacetsAPI(t, nil, nil, nil, nil)
 		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(lib)+"/facets", "", adminToken)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusServiceUnavailable {
 			t.Fatalf("status = %d, want 503", resp.StatusCode)
+		}
+	})
+
+	t.Run("no_param_serve_is_byte_identical", func(t *testing.T) {
+		// The no-param request rides the LibraryFacets lane untouched: the
+		// full wire body pins byte-for-byte, and the folder closure never
+		// wakes without a folder filter.
+		folderCalls := 0
+		h, _, lib := newFacetsAPI(t,
+			func(int64) ([]string, []string, [][]string, [][]int) {
+				return []string{"genres", "kind"},
+					[]string{"genre", "kind"},
+					[][]string{{"Drama", "Adventure"}, {"movie"}},
+					[][]int{{3, 1}, {4}}
+			},
+			func(context.Context, int64, string, bool) ([]string, []string, [][]string, [][]int) {
+				folderCalls++
+				return nil, nil, nil, nil
+			},
+			nil, nil,
+		)
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(lib)+"/facets", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		want := `{"facets":[{"key":"genres","param":"genre","values":[{"value":"Drama","count":3},{"value":"Adventure","count":1}]},{"key":"kind","param":"kind","values":[{"value":"movie","count":4}]}]}`
+		if got := strings.TrimSpace(string(body)); got != want {
+			t.Fatalf("body = %s, want %s", got, want)
+		}
+		if folderCalls != 0 {
+			t.Fatalf("FolderFacets invoked %d times on the no-param request, want 0", folderCalls)
+		}
+	})
+
+	t.Run("folder_prefix_rides_to_the_folder_closure", func(t *testing.T) {
+		var gotPrefix string
+		var gotTop bool
+		libCalled := false
+		h, _, lib := newFacetsAPI(t,
+			func(int64) ([]string, []string, [][]string, [][]int) {
+				libCalled = true
+				return nil, nil, nil, nil
+			},
+			func(_ context.Context, _ int64, prefix string, topLevel bool) ([]string, []string, [][]string, [][]int) {
+				gotPrefix, gotTop = prefix, topLevel
+				return []string{"genres"}, []string{"genre"}, [][]string{{"Drama"}}, [][]int{{2}}
+			},
+			nil, nil,
+		)
+		// Leading/trailing slashes trim to the store prefix — the /items law.
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(lib)+"/facets?path_prefix=/vr/japan-style/", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		if libCalled {
+			t.Fatalf("LibraryFacets invoked on a folder-scoped request")
+		}
+		if gotPrefix != "vr/japan-style" || gotTop {
+			t.Fatalf("closure got (prefix=%q, top=%v), want (vr/japan-style, false)", gotPrefix, gotTop)
+		}
+		var got facetsResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatalf("decode facetsResponse: %v", err)
+		}
+		if len(got.Facets) != 1 || got.Facets[0].Key != "genres" || got.Facets[0].Values[0] != (facetValueDTO{"Drama", 2}) {
+			t.Fatalf("served facets = %v, want the folder closure's slices", got.Facets)
+		}
+	})
+
+	t.Run("top_level_rides_to_the_folder_closure", func(t *testing.T) {
+		var gotPrefix string
+		var gotTop bool
+		h, _, lib := newFacetsAPI(t,
+			func(int64) ([]string, []string, [][]string, [][]int) {
+				return nil, nil, nil, nil
+			},
+			func(_ context.Context, _ int64, prefix string, topLevel bool) ([]string, []string, [][]string, [][]int) {
+				gotPrefix, gotTop = prefix, topLevel
+				return nil, nil, nil, nil
+			},
+			nil, nil,
+		)
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(lib)+"/facets?top_level=true", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		if gotPrefix != "" || !gotTop {
+			t.Fatalf("closure got (prefix=%q, top=%v), want (\"\", true)", gotPrefix, gotTop)
+		}
+	})
+
+	t.Run("parse_400s_inherit_the_items_law", func(t *testing.T) {
+		// The three /items 400 classes verbatim — same helper, same messages,
+		// a malformed folder is a 400 before any closure or viewer verdict.
+		h, _, lib := serve(nil, nil, nil, nil)
+		for _, tc := range []struct {
+			query string
+			want  string
+		}{
+			{"?path_prefix=/", "path_prefix must name a folder (only slashes found)"},
+			{"?path_prefix=a&top_level=true", "path_prefix and top_level are mutually exclusive"},
+			{"?path_prefix=a/../b", "path_prefix must be a relative folder path without empty, '.' or '..' segments"},
+			{"?path_prefix=a//b", "path_prefix must be a relative folder path without empty, '.' or '..' segments"},
+		} {
+			resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(lib)+"/facets"+tc.query, "", adminToken)
+			if resp.StatusCode != http.StatusBadRequest {
+				resp.Body.Close()
+				t.Fatalf("%s: status = %d, want 400", tc.query, resp.StatusCode)
+			}
+			var got errorBody
+			err := json.NewDecoder(resp.Body).Decode(&got)
+			resp.Body.Close()
+			if err != nil {
+				t.Fatalf("%s: decode errorBody: %v", tc.query, err)
+			}
+			if got.Error.Code != "bad_request" || got.Error.Message != tc.want {
+				t.Fatalf("%s: served (%s, %q), want (bad_request, %q)", tc.query, got.Error.Code, got.Error.Message, tc.want)
+			}
+		}
+	})
+
+	t.Run("nil_folder_closure_is_503", func(t *testing.T) {
+		h, _, lib := newFacetsAPI(t,
+			func(int64) ([]string, []string, [][]string, [][]int) { return nil, nil, nil, nil },
+			nil, nil, nil,
+		)
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+itoa64(lib)+"/facets?path_prefix=vr", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503", resp.StatusCode)
+		}
+		var got errorBody
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatalf("decode errorBody: %v", err)
+		}
+		if got.Error.Code != "unavailable" || got.Error.Message != "facets endpoint disabled" {
+			t.Fatalf("served (%s, %q), want the canonical unavailable body", got.Error.Code, got.Error.Message)
+		}
+	})
+
+	t.Run("folder_filter_keeps_the_viewer_404_law", func(t *testing.T) {
+		// A folder filter never bypasses the visibility conjunct: an invisible
+		// library still reads as unknown, and the folder closure never wakes.
+		_, st, lib1 := serve(nil, nil, nil, nil)
+		lib2, err := st.CreateLibrary(context.Background(), "serial", "/media/hidden", "Hidden")
+		if err != nil {
+			t.Fatalf("CreateLibrary lib2: %v", err)
+		}
+		folderCalled := false
+		scoped := func() http.Handler {
+			h := &app{deps: Deps{
+				AdminToken: adminToken,
+				Store:      st,
+				FolderFacets: func(context.Context, int64, string, bool) ([]string, []string, [][]string, [][]int) {
+					folderCalled = true
+					return nil, nil, nil, nil
+				},
+			}}
+			r := chi.NewRouter()
+			r.Use(principalInjector(RoleClient), principalViewerInjector(access.User(42, []int64{lib2}, nil)))
+			r.Route("/api/v1", func(r chi.Router) { mountV1Routes(r, h) })
+			return r
+		}()
+		resp := doRequest(t, scoped, http.MethodGet, "/api/v1/libraries/"+itoa64(lib1)+"/facets?path_prefix=vr", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("denied library status = %d, want 404", resp.StatusCode)
+		}
+		if folderCalled {
+			t.Fatalf("FolderFacets invoked for an invisible library")
 		}
 	})
 }
@@ -314,7 +492,7 @@ func TestFacetFilterParams(t *testing.T) {
 		series: map[string]map[string]bool{},
 		items:  map[string]map[string]bool{},
 	}
-	h, st, lib := newFacetsAPI(t, nil, func(int64) map[string]string { return facetTrioVocab }, rec.resolve)
+	h, st, lib := newFacetsAPI(t, nil, nil, func(int64) map[string]string { return facetTrioVocab }, rec.resolve)
 
 	// Three series, alphabetical paths: a/b carry the Adventure genre, c
 	// carries nothing.
@@ -451,7 +629,7 @@ func TestFacetFilterParams(t *testing.T) {
 			series: map[string]map[string]bool{},
 			items:  map[string]map[string]bool{},
 		}
-		dh, dst, dlib := newFacetsAPI(t, nil, func(int64) map[string]string {
+		dh, dst, dlib := newFacetsAPI(t, nil, nil, func(int64) map[string]string {
 			return map[string]string{"cast": "cast", "studio": "studio"}
 		}, drec.resolve)
 		dA := seedRecsSeries(t, dst, dlib, "d-aria", recsSeriesDoc("DAria"))
@@ -559,7 +737,7 @@ func TestFacetFilterParams(t *testing.T) {
 	})
 
 	t.Run("filters_with_nil_closure_are_503_unfiltered_serve", func(t *testing.T) {
-		bare, _, bareLib := newFacetsAPI(t, nil, func(int64) map[string]string { return facetTrioVocab }, nil)
+		bare, _, bareLib := newFacetsAPI(t, nil, nil, func(int64) map[string]string { return facetTrioVocab }, nil)
 		// A filter with the resolution floor unwired is a 503 — a silently
 		// ignored filter would serve a row set the client cannot reason
 		// about (the parseSort strict-parse posture).
@@ -588,7 +766,7 @@ func TestFacetFilterParams(t *testing.T) {
 
 	t.Run("closure_error_is_500", func(t *testing.T) {
 		failing := &facetRecorder{err: context.DeadlineExceeded}
-		fh, _, flib := newFacetsAPI(t, nil, func(int64) map[string]string { return facetTrioVocab }, failing.resolve)
+		fh, _, flib := newFacetsAPI(t, nil, nil, func(int64) map[string]string { return facetTrioVocab }, failing.resolve)
 		resp := doRequest(t, fh, http.MethodGet, "/api/v1/series?library="+itoa64(flib)+"&genre=Adventure", "", adminToken)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusInternalServerError {

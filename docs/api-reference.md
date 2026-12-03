@@ -159,6 +159,32 @@ negative ⇒ `1`; capped at `5`). `depth=1` returns
 report `path:""`. `depth=N > 1` descends N levels via recursive CTE —
 shallow files group under their folder segment. `404` for an unknown library.
 
+### `GET /api/v1/libraries/{id}/facets` — a library's facet aggregates
+
+`200 OK` with `{"facets":[{"key":"genres","param":"genre","values":[{"value":"Action","count":12}]}]}`
+— only keys some document carries (honest absence), values sorted count desc
+then value asc. Without folder params this serves the prebuilt per-library
+aggregate. Two optional folder params, same semantics as on
+`GET /items`:
+
+- `path_prefix` (string) — restrict the counts to items whose `relative_path`
+  is under this folder (leading/trailing slashes trimmed, `.`/`..` segments
+  rejected).
+- `top_level` (boolean) — restrict counts to items with no subfolder;
+  mutually exclusive with `path_prefix`.
+
+A malformed combination (`path_prefix` + `top_level`, `.`/`..` or empty
+interior segments) is `400 bad_request` with the same messages as
+`/items`, parsed before the viewer check. With either param present the
+server re-aggregates over just that folder's items at serve time — counts
+consistent with the folder-filtered grid (a serve-time walk failure floors
+to empty facets, `200` not an error). The endpoint is `503 unavailable`
+when its facet closures are unwired. Viewer-scoped like the browse group:
+an invisible library is `404 not_found`. The SPA sends the folder params on
+movies libraries only (serials have no folder lane, photos no facet lane).
+(Facet *filters* on listings — the `param` names above as query params —
+filter `GET /items`; see the browse-scale notes.)
+
 ### `GET /api/v1/items?library={id}&status=&limit=&offset=` — list/filter items
 
 - `library` (required, integer), `limit` (default `50`, capped at `200`),

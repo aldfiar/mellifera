@@ -400,6 +400,12 @@ export function useSeries(
 // one cache entry per library, carrying NO filter state — a chip toggle
 // changes the LISTING's key, never this one, so the aggregates are fetched
 // exactly once per view and never re-fetched behind the filter clicks.
+// `folder` (the folder-scoped counts) folds into the key only when non-null —
+// null/undefined keeps the plain two-element key (the useSeries
+// empty-selection idiom), so every library-wide consumer stays on the same
+// cache entry byte-for-byte; "" and a named path are DISTINCT entries (a
+// scoped read must never clobber the library-wide one). Prefix-keyed
+// invalidations on ["facets", id] match every folder entry with it.
 // staleTime: Infinity makes that hold across remounts within the session too:
 // the aggregates only move on a scan/enrichment landing (the index's ≤60 s
 // reconcile), chip counts are browsing aids, and the honest-stale posture
@@ -408,10 +414,12 @@ export function useSeries(
 // chrome never blocks the grid.
 export function useLibraryFacets(
   libraryId: number,
+  folder?: string | null,
 ): UseQueryResult<FacetsResponse> {
+  const scoped = folder !== null && folder !== undefined;
   return useQuery({
-    queryKey: ["facets", libraryId],
-    queryFn: () => getLibraryFacets(libraryId),
+    queryKey: ["facets", libraryId, ...(scoped ? [folder] : [])],
+    queryFn: () => getLibraryFacets(libraryId, folder),
     enabled: Number.isFinite(libraryId),
     staleTime: Infinity,
   });

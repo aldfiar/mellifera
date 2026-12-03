@@ -116,6 +116,12 @@ type Deps struct {
 	// carries none (a served key outside the current declaration). Empty key
 	// slices = keys honestly absent. Nil-safe: 503.
 	LibraryFacets func(libraryID int64) (keys, params []string, values [][]string, counts [][]int)
+	// FolderFacets serves ONE library's facet aggregates scoped to a folder
+	// (the /items path filters): a request-time re-aggregation through the
+	// same parallel-slice wire as LibraryFacets, the same serving order.
+	// Counts are browsing aids — never an error response. Nil-safe: 503 (the
+	// chips-hide posture, FacetIDs' precedent).
+	FolderFacets func(ctx context.Context, libraryID int64, pathPrefix string, topLevel bool) (keys, params []string, values [][]string, counts [][]int)
 	// FacetParams is the param→key vocabulary ONE library's listings filter by:
 	// cmd-built from the library's module
 	// declaration, the implicit-trio default applied; nil/empty ⇒ no facet

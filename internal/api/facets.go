@@ -52,17 +52,23 @@ type facetsResponse struct {
 	Facets []facetDTO `json:"facets"`
 }
 
-// libraryFacets: parse {id} → nil-closure 503 → viewer-scoped GetLibrary →
-// serve the index's facet aggregates verbatim through the Deps closure
-// (VIEWER SCOPE — the file head: invisible ≡ 404, nothing leaks). The
-// closure's serving order (count desc, value asc — the browse-side build's
-// law) is served untouched.
+// libraryFacets: parse {id} → parse the /items folder filters (the ONE
+// parse law — parse-before-viewer precedence, identical 400s) → fork →
+// viewer-scoped GetLibrary → serve the facet aggregates through the forked
+// Deps closure (VIEWER SCOPE — the file head: invisible ≡ 404, nothing
+// leaks). A folder filter present forks to FolderFacets (nil-safe 503, the
+// chips-hide posture); neither filter present forks to LibraryFacets — the
+// no-param serve byte-identical to the pre-folder shape. The closure's
+// serving order (count desc, value asc — the browse-side build's law) is
+// served untouched either way.
 //
 // @Summary      List a library's facet values
 // @Tags         libraries
 // @ID           library-facets
 // @Router       /libraries/{id}/facets [get]
 // @Param        id path int true "library id"
+// @Param        path_prefix query string  false "folder prefix filter — restrict counts to rows under this folder (leading/trailing slashes trimmed, '.'/'..' segments rejected)"
+// @Param        top_level   query boolean false "restrict counts to top-level rows (conflicts with path_prefix)"
 // @Success      200 {object} facetsResponse
 // @Failure      400 {object} errorBody
 // @Failure      404 {object} errorBody
@@ -74,7 +80,21 @@ func (a *app) libraryFacets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "library id must be an integer", false)
 		return
 	}
-	if a.deps.LibraryFacets == nil {
+	// The /items folder filters through the same parsePathFilter helper the
+	// listings use: one validation law for both endpoints, and a malformed
+	// folder is a 400 before any closure or viewer verdict (parse-first, the
+	// /items precedence).
+	pathPrefix, topLevel, bad := parsePathFilter(r)
+	if bad != "" {
+		writeError(w, http.StatusBadRequest, "bad_request", bad, false)
+		return
+	}
+	scoped := pathPrefix != "" || topLevel
+	if scoped && a.deps.FolderFacets == nil {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "facets endpoint disabled", false)
+		return
+	}
+	if !scoped && a.deps.LibraryFacets == nil {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "facets endpoint disabled", false)
 		return
 	}
@@ -88,7 +108,14 @@ func (a *app) libraryFacets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error(), true)
 		return
 	}
-	keys, params, values, counts := a.deps.LibraryFacets(id)
+	var keys, params []string
+	var values [][]string
+	var counts [][]int
+	if scoped {
+		keys, params, values, counts = a.deps.FolderFacets(ctx, id, pathPrefix, topLevel)
+	} else {
+		keys, params, values, counts = a.deps.LibraryFacets(id)
+	}
 	dtos := make([]facetDTO, 0, len(keys))
 	for i, key := range keys {
 		vals := make([]facetValueDTO, 0, len(values[i]))

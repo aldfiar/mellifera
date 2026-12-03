@@ -1104,7 +1104,9 @@ function usePagedItems(
 // A pick rides usePagedItems' existing folder arg — path_prefix / top_level
 // on the SAME /items request the facet params ride, never a client-side
 // post-filter — and restarts the page at offset 0. The two lanes compose
-// conjunctively: both ride the one request.
+// conjunctively: both ride the one request. The SAME folder state scopes the
+// facets read (the counts re-scope to the picked prefix); All restores the
+// library-wide read.
 //
 // Exported for FacetChips' wiring tests (the fetch-seam assertions run
 // against this body directly).
@@ -1115,7 +1117,7 @@ export function MoviesBody(props: {
 }): ReactElement {
   const [facets, setFacets] = useState<FacetSelection>({});
   const [folder, setFolder] = useState<string | null>(null);
-  const facetsQuery = useLibraryFacets(props.libraryId);
+  const facetsQuery = useLibraryFacets(props.libraryId, folder);
   const folders = useLibraryFolders(props.libraryId, 2);
   const { query, items, offset, prev, next, reset } = usePagedItems(
     props.libraryId,

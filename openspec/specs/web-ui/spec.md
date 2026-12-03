@@ -841,7 +841,15 @@ zero-item collections) and a body keyed by the library's `module_id`:
   photos lane's mount at depth 2): a chip pick is SERVER-side — `path_prefix`
   on the paged listing, never a client-side post-filter — and composes
   CONJUNCTIVELY with the facet chips (both ride the one request), a pick
-  restarting the page at offset 0;
+  restarting the page at offset 0. The facet chips re-scope to the picked
+  folder: the facets query carries the active folder — a named folder as
+  `path_prefix`, the top-level chip as `top_level=true`, no folder sending
+  neither param (the folders read's ride-only-when-set idiom) — and folds it
+  into its cache key, so a folder pick fetches folder-scoped counts, All
+  restores the library-wide read, and a chip that would empty the folder
+  grid never renders (the served counts omit it); the serial body keeps
+  its library-wide facets (no folder lane mounts there) and the photos
+  body mounts no facet lane;
 - `image` (photos) — a subfolder chip row from
   `GET /api/v1/libraries/{id}/folders?depth=2` (the movies lane's depth:
   server-side filtering — `path_prefix` for a named folder, `top_level` for
@@ -892,6 +900,11 @@ cd web && npx vitest run src/pages/collections/Collection.test.tsx
 
 - **WHEN** the operator opens a movies collection, picks a folder chip, then picks a facet chip
 - **THEN** one `/items` request carries both `path_prefix` and the facet param and the page restarts at offset 0, a folder chip picked alone pages exactly that folder — the chip's count is the stream's total — and no filter ever post-filters the page client-side
+
+#### Scenario: Facet chips re-scope to the picked folder
+
+- **WHEN** the operator opens a movies collection, picks a folder chip, and the facets read for that folder arrives
+- **THEN** the facets request carried the folder's filter (`path_prefix` for a named folder, `top_level=true` for the top-level chip, neither for All), the rendered chip counts are the folder-scoped ones, picking a facet chip still rides the ONE `/items` request beside the folder param, and All restores the library-wide chips
 
 #### Scenario: Photo tiles render no filename row
 
