@@ -262,6 +262,36 @@ func stoppableIDs(pluginIDs []string, loadedCaps map[string][]string) []string {
 	return ids
 }
 
+// projectFacets renders one library's browse.Facet set into the api
+// parallel-slice wire: each served key maps to its declared param through
+// the library's declaration; a key outside the current declaration — a
+// stale aggregate between a declaration PUT and the rebuild — maps to ""
+// (honest absence on the wire). ONE projection for both serve closures, so
+// the RAM aggregates and the folder-scoped counts ride the identical wire
+// law.
+func projectFacets(fs []browse.Facet, paramFor func(int64) map[string]string, libraryID int64) ([]string, []string, [][]string, [][]int) {
+	paramToKey := paramFor(libraryID)
+	keyToParam := make(map[string]string, len(paramToKey))
+	for p, k := range paramToKey {
+		keyToParam[k] = p
+	}
+	keys := make([]string, len(fs))
+	params := make([]string, len(fs))
+	values := make([][]string, len(fs))
+	counts := make([][]int, len(fs))
+	for i, f := range fs {
+		keys[i] = f.Key
+		params[i] = keyToParam[f.Key]
+		values[i] = make([]string, len(f.Values))
+		counts[i] = make([]int, len(f.Values))
+		for j, v := range f.Values {
+			values[i][j] = v.Value
+			counts[i][j] = v.Count
+		}
+	}
+	return keys, params, values, counts
+}
+
 func main() {
 	cfg := loadConfig()
 
@@ -661,31 +691,20 @@ func main() {
 			return hits.Series, hits.Items
 		},
 		LibraryFacets: func(libraryID int64) ([]string, []string, [][]string, [][]int) {
-			fs := browseSvc.Facets(strconv.FormatInt(libraryID, 10))
-			// Each served key maps to its declared param through the library's
-			// declaration; a key outside the
-			// current declaration — a stale aggregate between a declaration
-			// PUT and the rebuild — maps to "" (honest absence on the wire).
-			paramToKey := browseW.FacetParams(libraryID)
-			keyToParam := make(map[string]string, len(paramToKey))
-			for p, k := range paramToKey {
-				keyToParam[k] = p
+			return projectFacets(browseSvc.Facets(strconv.FormatInt(libraryID, 10)), browseW.FacetParams, libraryID)
+		},
+		// FolderFacets rides the SAME projection: the folder-scoped counts
+		// serve the identical wire law the RAM aggregates do. A whole-walk
+		// failure floors to empty facets, never a 500 — counts are browsing
+		// aids (the composer floors its own per-page failures; this leg stays
+		// nil in practice).
+		FolderFacets: func(ctx context.Context, libraryID int64, pathPrefix string, topLevel bool) ([]string, []string, [][]string, [][]int) {
+			fs, err := browseW.FacetCounts(ctx, libraryID, pathPrefix, topLevel)
+			if err != nil {
+				slog.Warn("browse: folder facet count failed — serving empty chips", "library", libraryID, "error", err)
+				fs = []browse.Facet{}
 			}
-			keys := make([]string, len(fs))
-			params := make([]string, len(fs))
-			values := make([][]string, len(fs))
-			counts := make([][]int, len(fs))
-			for i, f := range fs {
-				keys[i] = f.Key
-				params[i] = keyToParam[f.Key]
-				values[i] = make([]string, len(f.Values))
-				counts[i] = make([]int, len(f.Values))
-				for j, v := range f.Values {
-					values[i][j] = v.Value
-					counts[i][j] = v.Count
-				}
-			}
-			return keys, params, values, counts
+			return projectFacets(fs, browseW.FacetParams, libraryID)
 		},
 		FacetIDs:    browseW.FacetIDs,
 		FacetParams: browseW.FacetParams,

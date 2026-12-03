@@ -83,18 +83,20 @@ type FacetValue struct {
 func buildFacets(resolver func(libraryID string, raw json.RawMessage) map[string]any, keys func(libraryID string) []string, docs map[string][]json.RawMessage) map[string][]Facet {
 	out := make(map[string][]Facet, len(docs))
 	for lib, raws := range docs {
-		out[lib] = countLibraryFacets(resolver, declaredFacetKeys(keys, lib), lib, raws)
+		out[lib] = CountFacets(resolver, declaredFacetKeys(keys, lib), lib, raws)
 	}
 	return out
 }
 
-// countLibraryFacets counts one library's facets over the declared keys,
-// in declared order: run the resolver per series document once and count
-// each key's usable values from its pinned block. Non-carrier documents
-// and non-conforming values floor to nothing (the projection's tolerant
-// posture); a nil resolver — the never-wired floor — counts nothing; a
-// declared duplicate collapses to its first position.
-func countLibraryFacets(resolver func(libraryID string, raw json.RawMessage) map[string]any, keys []string, libraryID string, raws []json.RawMessage) []Facet {
+// CountFacets counts one library's facets over the supplied documents and
+// the declared keys, in declared order: run the resolver per document once
+// and count each key's usable values from its pinned block. The ONE
+// tallying law the rebuild aggregates and the folder-scoped composer both
+// count under. Non-carrier documents and non-conforming values floor to
+// nothing (the projection's tolerant posture); a nil resolver — the
+// never-wired floor — counts nothing; a declared duplicate collapses to
+// its first position. Counting never errors.
+func CountFacets(resolver func(libraryID string, raw json.RawMessage) map[string]any, keys []string, libraryID string, docs []json.RawMessage) []Facet {
 	type keyCounts struct {
 		key    string
 		counts map[string]int
@@ -109,7 +111,7 @@ func countLibraryFacets(resolver func(libraryID string, raw json.RawMessage) map
 		ordered = append(ordered, keyCounts{key: k, counts: map[string]int{}})
 	}
 	if resolver != nil {
-		for _, raw := range raws {
+		for _, raw := range docs {
 			md := resolver(libraryID, raw)
 			if md == nil {
 				continue // no carrier anywhere on THIS document

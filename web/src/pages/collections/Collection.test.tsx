@@ -425,6 +425,131 @@ describe("Collection — movies folder lane (library-folder-depth 1.3)", () => {
   });
 });
 
+describe("Collection — movies body's folder-scoped facets (folder-scoped-facets 4.1)", () => {
+  // The depth-2 folders read's served shape, including a top-level-files row
+  // (path "") so the "" folder state is reachable through the lane.
+  const FOLDERS2 = [
+    { path: "vr", items: 2 },
+    { path: "", items: 1 },
+    { path: "japan", items: 1 },
+  ];
+  // The served payloads differ so the rendered chip bytes prove WHICH read the
+  // lane is rendering (never count arithmetic — the served bytes verbatim).
+  const BARE_FACETS: FacetDTO[] = [
+    { key: "genres", param: "genre", values: [{ value: "drama", count: 9 }] },
+  ];
+  const VR_FACETS: FacetDTO[] = [
+    { key: "genres", param: "genre", values: [{ value: "drama", count: 2 }] },
+  ];
+
+  const facetSeam = (): Record<string, () => Promise<Response>> => ({
+    // Scoped entries BEFORE the bare one — substring match, earlier entries
+    // win; same law for the /items specializations before the generic read.
+    "/api/v1/libraries/1/facets?path_prefix=vr": () =>
+      Promise.resolve(jsonResponse(200, { facets: VR_FACETS })),
+    "/api/v1/libraries/1/facets?top_level=true": () =>
+      Promise.resolve(jsonResponse(200, { facets: [] })),
+    "/api/v1/libraries/1/facets": () =>
+      Promise.resolve(jsonResponse(200, { facets: BARE_FACETS })),
+    "/api/v1/libraries/1/folders?depth=2": () =>
+      Promise.resolve(jsonResponse(200, { folders: FOLDERS2 })),
+    ...headerSeam("tv", 4),
+    "/api/v1/items?library=1&path_prefix=vr&limit=50&offset=0": () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          items: [
+            item("itm_1_vr", "tv", "vr/only.mkv", doc({ title: "Vr Only" }), "Vr Only"),
+          ],
+        }),
+      ),
+    "/api/v1/items?library=1&top_level=true&limit=50&offset=0": () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          items: [
+            item("itm_1_top", "tv", "top.mkv", doc({ title: "Top Film" }), "Top Film"),
+          ],
+        }),
+      ),
+    "/api/v1/items?library=1": () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          items: [
+            item("itm_1_m1", "tv", "vr/film.mkv", doc({ title: "Vr Film" }), "Vr Film"),
+            item("itm_1_m2", "tv", "japan/film.mkv", doc({ title: "Japan Film" }), "Japan Film"),
+          ],
+        }),
+      ),
+  });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function facetsUrls(list: string[]): string[] {
+    return list.filter((u) => u.includes("/api/v1/libraries/1/facets"));
+  }
+
+  it("a folder pick re-requests facets with path_prefix and the lane renders the scoped served chips; All restores the 2-key entry", async () => {
+    const calls: string[] = [];
+    fetchWith(facetSeam(), calls);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    renderCollection("1", client);
+
+    // Initial (All) state: ONE bare facets read — null rides nothing.
+    await screen.findByRole("link", { name: "Vr Film" });
+    await screen.findByRole("button", { name: "drama 9" });
+    expect(facetsUrls(calls)).toEqual(["/api/v1/libraries/1/facets"]);
+
+    // Pick vr: the facets read re-requests with the folder's filter and the
+    // lane re-renders on the SCOPED served bytes (9 → 2 is the server's say).
+    fireEvent.click(screen.getByRole("button", { name: "vr 2" }));
+    expect(await screen.findByRole("button", { name: "drama 2" })).toBeDefined();
+    expect(facetsUrls(calls)).toEqual([
+      "/api/v1/libraries/1/facets",
+      "/api/v1/libraries/1/facets?path_prefix=vr",
+    ]);
+    // The two states are DISTINCT cache entries — the scoped read never
+    // clobbered the library-wide one, so All can come back without a fetch.
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1] })).toBeDefined();
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1, "vr"] })).toBeDefined();
+
+    // All restores the library-wide read from its cached 2-key entry: the
+    // items stream unscopes and NO third facets fetch rides the reset.
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(await screen.findByRole("button", { name: "drama 9" })).toBeDefined();
+    expect(facetsUrls(calls)).toHaveLength(2);
+    const items = calls.filter((u) => u.includes("/api/v1/items?"));
+    expect(items[items.length - 1].includes("path_prefix")).toBe(false);
+  });
+
+  it("the Top level pick requests top_level=true on the facets read under its own cache entry", async () => {
+    const calls: string[] = [];
+    fetchWith(facetSeam(), calls);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    renderCollection("1", client);
+
+    await screen.findByRole("link", { name: "Vr Film" });
+    fireEvent.click(screen.getByRole("button", { name: "Top level 1" }));
+    expect(await screen.findByText("Top Film")).toBeDefined();
+
+    // The "" folder rides top_level=true on BOTH reads (the /items params
+    // verbatim) and owns its own facets cache entry — distinct from All's.
+    expect(
+      calls.some((u) => u.includes("/api/v1/libraries/1/facets?top_level=true")),
+    ).toBe(true);
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1, ""] })).toBeDefined();
+    const items = calls.filter((u) => u.includes("/api/v1/items?"));
+    expect(items[items.length - 1]).toContain("top_level=true");
+  });
+});
+
 describe("Collection — photos folder lane", () => {
   // The photos body's depth-2 folders read's served shape: second-level
   // prefixes beside the first-level ones, top-level files under path "".

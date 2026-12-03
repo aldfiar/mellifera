@@ -18,7 +18,7 @@
 //     bindings (the boot-literal catalog's honest analog; cmd ships the
 //     same ids as literals at boot).
 //
-// Subtest ORDER is load-bearing: the first four clauses read the pristine
+// Subtest ORDER is load-bearing: the first five clauses read the pristine
 // fixture; the rename and the gate flip mutate state and run last, each
 // asserting the transition its contract clause names.
 
@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -59,6 +60,16 @@ FROM (
   UNION ALL SELECT MAX(updated_at) FROM metadata_source_prefs
   UNION ALL SELECT MAX(updated_at) FROM modules
 ) t`
+
+// jointImplicitFacetKeys and jointImplicitFacetParams mirror cmd's
+// implicitFacetKeys/implicitFacetParams: the undeclared-module default — the
+// trio facets served before declarations existed, in the trio's served
+// order, with the canonical param mapping (the load-bearing implicit wire
+// names the SPA and TV chips rendered before declarations).
+var (
+	jointImplicitFacetKeys   = []string{"genres", "kind", "status"}
+	jointImplicitFacetParams = map[string]string{"genre": "genres", "kind": "kind", "status": "status"}
+)
 
 // jointComposer mirrors cmd/mellifera/browse_wiring.go's browseComposer:
 // the store, the registry, the presentation closure, and the per-pass namer
@@ -131,10 +142,21 @@ func (c *jointComposer) resolver(libraryID string, raw json.RawMessage) map[stri
 	return n.MetadataFor(raw)
 }
 
+// facetDocs reads one library's raw documents at the library's module grain
+// — the joint mirror of cmd's facetDocs fork: series rows for serial modules
+// (the grain the About panel serves), live item documents for every other
+// module. Tombstoned rows contribute nothing on either grain.
 func (c *jointComposer) facetDocs(libraryID string) []json.RawMessage {
 	id, err := strconv.ParseInt(libraryID, 10, 64)
 	if err != nil {
 		return nil
+	}
+	lib, err := c.st.GetLibrary(context.Background(), id, access.System())
+	if err != nil {
+		return nil
+	}
+	if mod, err := c.reg.Get(lib.ModuleID); err != nil || mod.MediaType != "serial" {
+		return c.itemDocs(id)
 	}
 	rows, err := c.st.QuerySeries(context.Background(), id, "", access.System())
 	if err != nil {
@@ -147,6 +169,281 @@ func (c *jointComposer) facetDocs(libraryID string) []json.RawMessage {
 		}
 	}
 	return docs
+}
+
+// itemDocs pages one library's live item documents — the items-grain leg of
+// the facetDocs fork (cmd's itemDocs twin: every non-deleted document
+// counts; the default /items listing serves the same set, request-time
+// filters narrow from here, never widen).
+func (c *jointComposer) itemDocs(id int64) []json.RawMessage {
+	docs := make([]json.RawMessage, 0, 256)
+	for offset := 0; ; offset += 1000 {
+		batch, err := c.st.QueryItems(context.Background(), id, "", "", false, 1000, offset, access.System())
+		if err != nil {
+			return nil
+		}
+		for _, it := range batch {
+			if it.Status == "deleted" {
+				continue
+			}
+			docs = append(docs, it.Document)
+		}
+		if len(batch) < 1000 {
+			return docs
+		}
+	}
+}
+
+// facetDeclaration resolves one library's facet declaration — the joint
+// mirror of cmd's facetDeclaration: the ordered declared facet keys plus the
+// param→key map listings filter by, joined from the library's module config
+// in the module registry. A module declaring nothing carries the
+// implicit-trio default; an unknown library or module floors empty — no
+// declaration to serve (browse's nil floor re-applies the trio at the
+// aggregate, so the never-declared posture keeps serving today's facets).
+func (c *jointComposer) facetDeclaration(libraryID string) ([]string, map[string]string) {
+	id, err := strconv.ParseInt(libraryID, 10, 64)
+	if err != nil {
+		return nil, nil
+	}
+	lib, err := c.st.GetLibrary(context.Background(), id, access.System())
+	if err != nil {
+		return nil, nil
+	}
+	mod, err := c.reg.Get(lib.ModuleID)
+	if err != nil {
+		return nil, nil
+	}
+	if len(mod.FilterFields) == 0 {
+		return jointImplicitFacetKeys, jointImplicitFacetParams
+	}
+	keys := make([]string, len(mod.FilterFields))
+	params := make(map[string]string, len(mod.FilterFields))
+	for i, f := range mod.FilterFields {
+		keys[i] = f.Key
+		params[f.Param] = f.Key
+	}
+	return keys, params
+}
+
+// facetKeys is the declaration's ordered-key leg (cmd's facetKeys twin) —
+// the key order browse.CountFacets tallies under.
+func (c *jointComposer) facetKeys(libraryID string) []string {
+	keys, _ := c.facetDeclaration(libraryID)
+	return keys
+}
+
+// facetParams is api Deps.FacetParams — the declaration's param→key leg
+// (cmd's facetParams twin): the vocabulary /items parses facet filters by.
+func (c *jointComposer) facetParams(libraryID int64) map[string]string {
+	_, params := c.facetDeclaration(strconv.FormatInt(libraryID, 10))
+	return params
+}
+
+// facetIDs resolves ONE library's facet-filter id sets — the joint mirror of
+// cmd's facetIDs (api Deps.FacetIDs' cmd body): the whole-library scan, paid
+// only when a filter is requested. Filters are keyed by the declaration's
+// param names; an unknown value yields an empty set (200 empty, never an
+// error); deleted rows match nothing. Both grains resolve through the SAME
+// pass-built resolver the aggregates count with, matched by the
+// jointFacetCarries mirror of cmd's facetCarries.
+func (c *jointComposer) facetIDs(ctx context.Context, libraryID int64, filters map[string]string) (map[string]bool, map[string]bool, error) {
+	sids, iids := map[string]bool{}, map[string]bool{}
+	lib := strconv.FormatInt(libraryID, 10)
+	_, params := c.facetDeclaration(lib)
+	rows, err := c.st.QuerySeries(ctx, libraryID, "", access.System())
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, sr := range rows {
+		if sr.Status == "deleted" {
+			continue
+		}
+		if jointFacetCarries(c.resolver(lib, sr.Document), params, filters) {
+			sids[sr.ID] = true
+		}
+	}
+	for offset := 0; ; offset += 1000 {
+		batch, err := c.st.QueryItems(ctx, libraryID, "", "", false, 1000, offset, access.System())
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, it := range batch {
+			if it.Status == "deleted" {
+				continue
+			}
+			if jointFacetCarries(c.resolver(lib, it.Document), params, filters) {
+				iids[it.ID] = true
+			}
+		}
+		if len(batch) < 1000 {
+			break
+		}
+	}
+	return sids, iids, nil
+}
+
+// facetCounts counts ONE library's facets scoped to a folder — the joint
+// mirror of cmd's facetCounts (api Deps.FolderFacets' cmd body): the
+// request-time twin of the rebuild aggregates. The library's facet grain
+// walks exactly like facetDocs (series rows for serial modules, paged items
+// otherwise, tombstones skipped), narrows to the folder BEFORE counting (the
+// jointFolderKeep law) so the chips' counts agree with the folder-filtered
+// grid, and the survivors resolve through the SAME pass-built resolver,
+// counting under the library's declared keys via browse.CountFacets — the
+// one tallying law. Whole-walk failures floor to empty non-nil facets (the
+// honesty backstop — counts are browsing aids, never a 500); the error leg
+// stays nil in practice, kept for the facetIDs signature symmetry.
+func (c *jointComposer) facetCounts(ctx context.Context, libraryID int64, pathPrefix string, topLevel bool) ([]browse.Facet, error) {
+	empty := []browse.Facet{}
+	libID := strconv.FormatInt(libraryID, 10)
+	lib, err := c.st.GetLibrary(ctx, libraryID, access.System())
+	if err != nil {
+		return empty, nil
+	}
+	keep := jointFolderKeep(pathPrefix, topLevel)
+	docs := []json.RawMessage{}
+	if mod, err := c.reg.Get(lib.ModuleID); err == nil && mod.MediaType == "serial" {
+		rows, err := c.st.QuerySeries(ctx, libraryID, "", access.System())
+		if err != nil {
+			return empty, nil
+		}
+		for _, sr := range rows {
+			if sr.Status == "deleted" || !keep(sr.RelativePath) {
+				continue
+			}
+			docs = append(docs, sr.Document)
+		}
+		return browse.CountFacets(c.resolver, c.facetKeys(libID), libID, docs), nil
+	}
+	for offset := 0; ; offset += 1000 {
+		batch, err := c.st.QueryItems(ctx, libraryID, "", "", false, 1000, offset, access.System())
+		if err != nil {
+			return empty, nil
+		}
+		for _, it := range batch {
+			if it.Status == "deleted" || !keep(it.RelativePath) {
+				continue
+			}
+			docs = append(docs, it.Document)
+		}
+		if len(batch) < 1000 {
+			return browse.CountFacets(c.resolver, c.facetKeys(libID), libID, docs), nil
+		}
+	}
+}
+
+// jointFolderKeep mirrors cmd's folderKeep — the keep-test one row's relative
+// path must pass: a non-empty prefix keeps rel == prefix AND everything
+// under it (the under-folder law /items filters by, lifted to the facet
+// grain with the == form so a series folder AT the picked prefix carries its
+// own episodes' facets); without a prefix, top_level keeps the no-"/" rows
+// (the literal top-level test on both grains); unscoped keeps everything.
+func jointFolderKeep(pathPrefix string, topLevel bool) func(rel string) bool {
+	switch {
+	case pathPrefix != "":
+		return func(rel string) bool {
+			return rel == pathPrefix || strings.HasPrefix(rel, pathPrefix+"/")
+		}
+	case topLevel:
+		return func(rel string) bool { return !strings.Contains(rel, "/") }
+	default:
+		return func(string) bool { return true }
+	}
+}
+
+// jointFacetCarries mirrors cmd's facetCarries — the filter leg of the facet
+// law: whether one document's resolver output carries every requested facet
+// value, the exact reads the counting side counts with, so a value the chips
+// serve is a value the filter matches. Per param the declaration's key pins
+// the block read: the trio reads the synopsis block, with genres flooring to
+// the standalone facts block when no synopsis carrier resolved; cast reads
+// the cast block's name members; studio/aired_on read the standalone facts
+// block. Values match verbatim; multi-value keys match on any member. The
+// empty filter set is vacuously true; a param outside the declaration
+// filters nothing.
+func jointFacetCarries(resolved map[string]any, decl, filters map[string]string) bool {
+	if len(filters) == 0 {
+		return true
+	}
+	about, _ := resolved["about"].(map[string]any)
+	facts, _ := resolved["facts"].(map[string]any)
+	cast, _ := resolved["cast"].([]any)
+	for param, want := range filters {
+		switch key := decl[param]; key {
+		case "":
+			continue // a param outside the declaration filters nothing
+		case "genres":
+			src := any(nil)
+			if about != nil {
+				src = about[key]
+			} else {
+				src = facts[key]
+			}
+			if !jointFacetArrayCarries(src, want) {
+				return false
+			}
+		case "kind", "status":
+			if jointFacetScalar(about[key]) != want {
+				return false
+			}
+		case "cast":
+			if !jointFacetCastCarries(cast, want) {
+				return false
+			}
+		case "studio", "aired_on":
+			if jointFacetScalar(facts[key]) != want {
+				return false
+			}
+		default:
+			continue // outside the vocabulary — decode refuses these; nothing filters
+		}
+	}
+	return true
+}
+
+// jointFacetArrayCarries mirrors cmd's facetArrayCarries: one resolved
+// string array carries the requested value on any verbatim-equal member,
+// non-empty strings only — the counting side's usable-value test, wise on
+// members.
+func jointFacetArrayCarries(v any, want string) bool {
+	arr, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	for _, e := range arr {
+		if s, is := e.(string); is && s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// jointFacetCastCarries mirrors cmd's facetCastCarries: the cast block
+// carries the requested name on any object member whose name equals it
+// verbatim; bare strings and objects without a name match nothing (the
+// counting side's usable-value law, member-wise).
+func jointFacetCastCarries(cast []any, want string) bool {
+	for _, e := range cast {
+		obj, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		if s, is := obj["name"].(string); is && s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// jointFacetScalar mirrors cmd's facetScalar: one resolved scalar facet
+// value — a non-empty string, else "" (which never matches — the
+// unknown-value law).
+func jointFacetScalar(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
 }
 
 func (c *jointComposer) namerCached(libraryID string) (naming.Namer, error) {
@@ -286,6 +583,12 @@ func (c *jointComposer) walkItems(ctx context.Context, lib store.Library, namer 
 	after time.Time, override func(string) string, out *jointCorpus,
 ) error {
 	libID := strconv.FormatInt(lib.ID, 10)
+	// Items-grain modules' facet docs are every live item document (the
+	// default listing serves the same set; request-time filters narrow);
+	// serial modules' facets stay the series grain — episode items never
+	// join. cmd's walkItems law, verbatim.
+	mod, err := c.reg.Get(lib.ModuleID)
+	itemsGrain := err == nil && mod.MediaType != "serial"
 	for offset := 0; ; offset += 1000 {
 		batch, err := c.st.QueryItems(ctx, lib.ID, "", "", false, 1000, offset, access.System())
 		if err != nil {
@@ -294,6 +597,9 @@ func (c *jointComposer) walkItems(ctx context.Context, lib store.Library, namer 
 		for _, it := range batch {
 			if it.Status == "deleted" {
 				continue
+			}
+			if itemsGrain {
+				out.facetDocs[libID] = append(out.facetDocs[libID], it.Document)
 			}
 			out.liveIDs[it.ID] = true
 			out.stamp(it.UpdatedAt)
@@ -416,6 +722,33 @@ func jointStamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 
+// jointProjectFacets mirrors cmd's projectFacets — the ONE projection both
+// serve closures share: each served key maps to its declared param through
+// the library's param→key map; a key outside the current map — a stale
+// aggregate between a declaration PUT and the rebuild — maps to "" (honest
+// absence on the wire).
+func jointProjectFacets(fs []browse.Facet, paramToKey map[string]string) ([]string, []string, [][]string, [][]int) {
+	keyToParam := make(map[string]string, len(paramToKey))
+	for p, k := range paramToKey {
+		keyToParam[k] = p
+	}
+	keys := make([]string, len(fs))
+	params := make([]string, len(fs))
+	values := make([][]string, len(fs))
+	counts := make([][]int, len(fs))
+	for i, f := range fs {
+		keys[i] = f.Key
+		params[i] = keyToParam[f.Key]
+		values[i] = make([]string, len(f.Values))
+		counts[i] = make([]int, len(f.Values))
+		for j, v := range f.Values {
+			values[i][j] = v.Value
+			counts[i][j] = v.Count
+		}
+	}
+	return keys, params, values, counts
+}
+
 // jointPresentationClosure mirrors cmd's newModulePresentationClosure over the
 // real registry + store prefs: ResolveGates inherit-then-override, the
 // viewer's chain mutes ANDed down post-resolution on the copies (the bare
@@ -474,7 +807,7 @@ type jointFixture struct {
 	st                              *store.Store
 	svc                             *browse.Service
 	wake                            <-chan struct{}
-	libFix, libDeny                 int64
+	libFix, libDeny, libTV          int64
 	aria, yolka, hidden             store.Series
 	ep1, ep2, hiddenEp              store.Item
 	op, grantedRouter, deniedRouter http.Handler
@@ -482,9 +815,14 @@ type jointFixture struct {
 
 // newJointFixture seeds two serial libraries — libFix («Ария» with the
 // shikimori About carrier + «Ёлка» for the ё→е fold; anchored S01E01/S01E02
-// episodes) and libDeny ("Скрытый" + one episode) — warms the index once
-// (the janitor boot-run), and builds the routers. Progress rides the
-// two-grant writer (UserID 99 sees BOTH libraries at write time; the readers'
+// episodes) and libDeny ("Скрытый" + one episode) — plus ONE ITEM-GRAIN
+// library: a tv-module library with two loose
+// root files and one folder of two items whose kinopoisk blocks carry
+// genres + kind — the grain where the facets walk and the /items id sets
+// resolve the SAME item docs, so the strict chip↔grid proofs live there.
+// Warms the index once (the janitor
+// boot-run), and builds the routers. Progress rides the two-grant writer
+// (UserID 99 sees BOTH serial libraries at write time; the readers'
 // narrower grants are the revoked-grant posture of handlers_viewer_test).
 func newJointFixture(t *testing.T) *jointFixture {
 	t.Helper()
@@ -501,6 +839,10 @@ func newJointFixture(t *testing.T) *jointFixture {
 	libDeny, err := st.CreateLibrary(ctx, "serial", "/media/deny", "DenyLib")
 	if err != nil {
 		t.Fatalf("CreateLibrary deny: %v", err)
+	}
+	libTV, err := st.CreateLibrary(ctx, "tv", "/media/tvlib", "ItemGrain")
+	if err != nil {
+		t.Fatalf("CreateLibrary tv: %v", err)
 	}
 
 	shikimori := func(title map[string]any, desc string, genres []string, kind, status string) map[string]any {
@@ -536,7 +878,35 @@ func newJointFixture(t *testing.T) *jointFixture {
 	ep2 := seedRecsItem(t, st, libFix, "itm_aria_e2", "aria-1999/aria S01E02.mkv", episode("aria-1999", 1, 2, "Эпизод два"), time.Time{})
 	hiddenEp := seedRecsItem(t, st, libDeny, "itm_hidden_e1", "hidden-show/hidden S01E01.mkv", episode("hidden-show", 1, 1, "Скрытая серия"), time.Time{})
 
-	writer := access.User(99, []int64{libFix, libDeny}, nil)
+	// The item-grain seeds: kinopoisk blocks carry genres + kind but NO
+	// status — the /items `status` param NAME is pinned to the
+	// enrichment-lifecycle filter (listItems deletes the facet-status entry),
+	// so a served status value could never pair a grid on /items and the
+	// strict proof would be unrunnable for it. No series anchor either (no
+	// parsed.series_relative_path): the docs must resolve the About group,
+	// not the episode group. The two folders' value sets are disjoint by
+	// construction — Anime/City live under japan-style, Lantern/Veil at the
+	// root — so each scoped serve's omission set is witnessed.
+	tvItem := func(id, relPath, title, desc string, genres []string, kind string) {
+		doc := map[string]any{
+			"sources": map[string]any{
+				"kinopoisk": map[string]any{"title": title, "description": desc, "genres": genres, "kind": kind},
+			},
+		}
+		if err := st.PutItem(ctx, store.Item{
+			ID: id, ModuleID: "tv", LibraryID: libTV, FileID: id,
+			RelativePath: relPath, MediaType: "tv",
+			Document: recsDoc(t, doc), SchemaVersion: 1,
+		}); err != nil {
+			t.Fatalf("PutItem %s: %v", id, err)
+		}
+	}
+	tvItem("itm_tv_city", "japan-style/night-city.mkv", "Ночной Город", "Город под дождём", []string{"Anime", "City"}, "movie")
+	tvItem("itm_tv_forest", "japan-style/glass-forest.mkv", "Стеклянный Лес", "Лес из стекла", []string{"Anime"}, "series")
+	tvItem("itm_tv_lantern", "root-lantern.mkv", "Красный Фонарь", "Фонарь на берегу", []string{"Lantern"}, "short")
+	tvItem("itm_tv_veil", "root-veil.mkv", "Покрывало Тишины", "Тишина под снегом", []string{"Lantern", "Veil"}, "short")
+
+	writer := access.User(99, []int64{libFix, libDeny, libTV}, nil)
 	if _, err := st.PutProgress(ctx, hiddenEp.ID, 300, writer); err != nil {
 		t.Fatalf("PutProgress hidden: %v", err)
 	}
@@ -553,6 +923,7 @@ func newJointFixture(t *testing.T) *jointFixture {
 		LiveIDs:   comp.liveIDs,
 		Resolver:  comp.resolver,
 		FacetDocs: comp.facetDocs,
+		FacetKeys: comp.facetKeys,
 	})
 	svc.Build() // the boot-warm: the index is hot before any request
 
@@ -585,11 +956,13 @@ func newJointFixture(t *testing.T) *jointFixture {
 			hits := svc.Search(query)
 			return hits.Series, hits.Items
 		},
+		FacetIDs:    comp.facetIDs,
+		FacetParams: comp.facetParams,
 		LibraryFacets: func(libraryID int64) ([]string, []string, [][]string, [][]int) {
 			fs := svc.Facets(strconv.FormatInt(libraryID, 10))
-			// The joint svc's FacetKeys closure is unwired — the implicit-trio
-			// floor — so every served key maps through the trio's canonical
-			// param.
+			// The serial declaration IS the implicit trio verbatim (the v5
+			// filter_fields seed: genres→genre, kind→kind, status→status),
+			// so every served key maps through the trio's canonical param.
 			trio := map[string]string{"genres": "genre", "kind": "kind", "status": "status"}
 			keys := make([]string, len(fs))
 			params := make([]string, len(fs))
@@ -607,6 +980,13 @@ func newJointFixture(t *testing.T) *jointFixture {
 			}
 			return keys, params, values, counts
 		},
+		FolderFacets: func(ctx context.Context, libraryID int64, pathPrefix string, topLevel bool) ([]string, []string, [][]string, [][]int) {
+			fs, err := comp.facetCounts(ctx, libraryID, pathPrefix, topLevel)
+			if err != nil {
+				fs = []browse.Facet{} // the honesty backstop — counts are browsing aids
+			}
+			return jointProjectFacets(fs, comp.facetParams(libraryID))
+		},
 		OnTitleChange:       func(context.Context, string) { svc.Wake() },
 		OnSourceGateChanged: func(context.Context, int64) { svc.Wake() },
 	}
@@ -619,11 +999,11 @@ func newJointFixture(t *testing.T) *jointFixture {
 		r.Route("/api/v1", func(r chi.Router) { mountV1Routes(r, h) })
 		return r
 	}
-	granted := access.User(99, []int64{libFix, libDeny}, nil)
+	granted := access.User(99, []int64{libFix, libDeny, libTV}, nil)
 	denied := access.User(99, []int64{libDeny}, nil)
 	return &jointFixture{
 		st: st, svc: svc, wake: svc.WakeChan(),
-		libFix: libFix, libDeny: libDeny,
+		libFix: libFix, libDeny: libDeny, libTV: libTV,
 		aria: aria, yolka: yolka, hidden: hidden,
 		ep1: ep1, ep2: ep2, hiddenEp: hiddenEp,
 		op:            router(RoleAdmin, granted),
@@ -654,6 +1034,109 @@ func jointIDs[T any](rows []T, id func(T) string) map[string]bool {
 		out[id(r)] = true
 	}
 	return out
+}
+
+// jointGetFacets fires GET /libraries/{id}/facets with the folder filters
+// and decodes the serve — the library-wide form (empty prefix, !topLevel)
+// and both scoped forms ride it.
+func jointGetFacets(t *testing.T, h http.Handler, libraryID int64, pathPrefix string, topLevel bool) facetsResponse {
+	t.Helper()
+	q := url.Values{}
+	if pathPrefix != "" {
+		q.Set("path_prefix", pathPrefix)
+	}
+	if topLevel {
+		q.Set("top_level", "true")
+	}
+	resp := doRequest(t, h, http.MethodGet, "/api/v1/libraries/"+strconv.FormatInt(libraryID, 10)+"/facets?"+q.Encode(), "", adminToken)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /facets (prefix=%q topLevel=%v): status = %d, want 200", pathPrefix, topLevel, resp.StatusCode)
+	}
+	var fr facetsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&fr); err != nil {
+		t.Fatalf("decode facetsResponse: %v", err)
+	}
+	return fr
+}
+
+// jointGetItems fires GET /items over the library with the extra query
+// values verbatim and decodes the grid.
+func jointGetItems(t *testing.T, h http.Handler, libraryID int64, q url.Values) itemsResponse {
+	t.Helper()
+	full := url.Values{}
+	for k, vs := range q {
+		for _, v := range vs {
+			full.Add(k, v)
+		}
+	}
+	full.Set("library", strconv.FormatInt(libraryID, 10))
+	resp := doRequest(t, h, http.MethodGet, "/api/v1/items?"+full.Encode(), "", adminToken)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /items (%s): status = %d, want 200", full.Encode(), resp.StatusCode)
+	}
+	return decodeItems(t, resp)
+}
+
+// jointServedChip is one served facet value with its declared param and
+// count — the chip the SPA would render.
+type jointServedChip struct {
+	param string
+	value string
+	count int
+}
+
+// jointServedChips flattens a facets serve into its chips; a key carrying no
+// param yields nothing to send back and is skipped.
+func jointServedChips(t *testing.T, fr facetsResponse) []jointServedChip {
+	t.Helper()
+	var out []jointServedChip
+	for _, f := range fr.Facets {
+		if f.Param == "" {
+			continue
+		}
+		for _, v := range f.Values {
+			out = append(out, jointServedChip{param: f.Param, value: v.Value, count: v.Count})
+		}
+	}
+	return out
+}
+
+// jointProveChips runs the STRICT chip↔grid proof over one scoped serve:
+// every served value, sent back as its declared param beside the same folder
+// filter on /items, yields a grid of EXACTLY the chip's count — never empty
+// (the empty-grid-under-a-nonzero-chip bug can never reproduce).
+func jointProveChips(t *testing.T, h http.Handler, libraryID int64, chips []jointServedChip, folder url.Values) {
+	t.Helper()
+	for _, chip := range chips {
+		q := url.Values{}
+		for k, vs := range folder {
+			for _, v := range vs {
+				q.Add(k, v)
+			}
+		}
+		q.Set(chip.param, chip.value)
+		grid := jointGetItems(t, h, libraryID, q)
+		if len(grid.Items) == 0 {
+			t.Fatalf("chip %s=%s counts %d, grid under %s is EMPTY — the empty-grid-under-a-nonzero-chip bug", chip.param, chip.value, chip.count, q.Encode())
+		}
+		if len(grid.Items) != chip.count {
+			t.Fatalf("chip %s=%s counts %d, grid under %s carries %d — the pairing broke: %v", chip.param, chip.value, chip.count, q.Encode(), len(grid.Items), grid.Items)
+		}
+	}
+}
+
+// jointAssertCarries asserts one (param, value) chip is present in a serve's
+// chips — the premise half of an omission witness.
+func jointAssertCarries(t *testing.T, chips []jointServedChip, param, value, why string) {
+	t.Helper()
+	for _, chip := range chips {
+		if chip.param == param && chip.value == value {
+			return
+		}
+	}
+	t.Fatalf("serve carries no %s=%s chip: %v — %s", param, value, chips, why)
 }
 
 func TestBrowseScaleJoint(t *testing.T) {
@@ -780,6 +1263,98 @@ func TestBrowseScaleJoint(t *testing.T) {
 				}
 			}
 		}
+	})
+
+	// The folder-consistency joint: the scoped
+	// facet serves and the folder-filtered /items grid pair EXACTLY. On the
+	// item-grain library the STRICT proofs run — every served chip value,
+	// sent back as its declared param beside the same folder filter on
+	// /items, yields a grid of exactly the chip's count (never empty — the
+	// empty-grid-under-a-nonzero-chip bug can never reproduce), and a value
+	// the library-wide serve carries but a scoped serve omits picks an empty
+	// scoped grid (zero-omission both ways). The pairing holds by
+	// construction there: the facets walk and the /items id sets resolve the
+	// SAME item docs. The == prefix form's series-at-prefix proof stays on
+	// libFix's serial grain; the every-served-value⇒items-grid claim NEVER
+	// runs there — the serial serve counts series docs while /items
+	// intersects episode iids only (the facet intersection in listItems
+	// discards the series set).
+	t.Run("folder_scoped_chip_grid_consistency", func(t *testing.T) {
+		// The library-wide serve: the item grain's full chip set — the
+		// omission baseline both scoped serves narrow from, carrying BOTH
+		// witnesses' values.
+		wide := jointGetFacets(t, fx.grantedRouter, fx.libTV, "", false)
+		wideChips := jointServedChips(t, wide)
+		if len(wideChips) == 0 {
+			t.Fatalf("libTV wide facets = %+v, want the item grain's chips", wide.Facets)
+		}
+		jointAssertCarries(t, wideChips, "genre", "Lantern", "the wide serve must carry the root-only genre")
+		jointAssertCarries(t, wideChips, "genre", "Anime", "the wide serve must carry the folder-only genre")
+
+		// The folder serve (path_prefix=japan-style): narrowed to the two
+		// folder items, honest about it, and strictly paired with the grid.
+		folder := jointGetFacets(t, fx.grantedRouter, fx.libTV, "japan-style", false)
+		folderChips := jointServedChips(t, folder)
+		if len(folderChips) == 0 {
+			t.Fatalf("japan-style facets = %+v, want the folder's chips", folder.Facets)
+		}
+		for _, chip := range folderChips {
+			if chip.value == "Lantern" {
+				t.Fatalf("japan-style facets serve the root-only value Lantern: %+v", folder.Facets)
+			}
+		}
+		jointProveChips(t, fx.grantedRouter, fx.libTV, folderChips, url.Values{"path_prefix": {"japan-style"}})
+		if grid := jointGetItems(t, fx.grantedRouter, fx.libTV, url.Values{"path_prefix": {"japan-style"}, "genre": {"Lantern"}}); len(grid.Items) != 0 {
+			t.Fatalf("japan-style grid under genre=Lantern = %v, want empty (the omitted chip has no folder carrier)", grid.Items)
+		}
+
+		// The top_level serve: the root files present — the same strict
+		// proof on the other folder form, with the mirrored omission
+		// witness, and the root grid at exactly the two loose files.
+		top := jointGetFacets(t, fx.grantedRouter, fx.libTV, "", true)
+		topChips := jointServedChips(t, top)
+		if len(topChips) == 0 {
+			t.Fatalf("top_level facets = %+v, want the root files' chips", top.Facets)
+		}
+		for _, chip := range topChips {
+			if chip.value == "Anime" {
+				t.Fatalf("top_level facets serve the folder-only value Anime: %+v", top.Facets)
+			}
+		}
+		jointProveChips(t, fx.grantedRouter, fx.libTV, topChips, url.Values{"top_level": {"true"}})
+		if grid := jointGetItems(t, fx.grantedRouter, fx.libTV, url.Values{"top_level": {"true"}, "genre": {"Anime"}}); len(grid.Items) != 0 {
+			t.Fatalf("top_level grid under genre=Anime = %v, want empty", grid.Items)
+		}
+		if grid := jointGetItems(t, fx.grantedRouter, fx.libTV, url.Values{"top_level": {"true"}}); len(grid.Items) != 2 {
+			t.Fatalf("top_level grid = %d items, want the two root files", len(grid.Items))
+		}
+
+		// The == prefix form on libFix's serial grain: a series folder AT
+		// the picked prefix. Without the == form the serial serve would be
+		// EMPTY — no series path lives under "aria-1999/" — so the non-empty
+		// narrowed serve IS the == proof (aria alone: yolka's shared Rock
+		// excluded), and the episodes directly inside pair the non-empty
+		// grid.
+		at := jointGetFacets(t, fx.grantedRouter, fx.libFix, "aria-1999", false)
+		counts := map[string]map[string]int{}
+		for _, f := range at.Facets {
+			counts[f.Key] = map[string]int{}
+			for _, v := range f.Values {
+				counts[f.Key][v.Value] = v.Count
+			}
+		}
+		if counts["genres"]["Rock"] != 1 || counts["genres"]["Power Metal"] != 1 ||
+			counts["kind"]["tv"] != 1 || counts["status"]["ongoing"] != 1 {
+			t.Fatalf("aria-at-prefix facets = %+v, want aria alone (Rock:1 Power Metal:1 tv:1 ongoing:1)", at.Facets)
+		}
+		grid := jointGetItems(t, fx.grantedRouter, fx.libFix, url.Values{"path_prefix": {"aria-1999"}})
+		ids := jointIDs(grid.Items, func(d itemDTO) string { return d.ID })
+		if len(grid.Items) != 2 || !ids[fx.ep1.ID] || !ids[fx.ep2.ID] {
+			t.Fatalf("aria-at-prefix grid = %v, want exactly the episodes directly inside", grid.Items)
+		}
+		// The every-served-value⇒items-grid claim deliberately DOES NOT run
+		// on this grain: the serial serve counts series docs while /items
+		// intersects episode iids only — kind=tv could never pair a grid.
 	})
 
 	// Clause 4 — /home answers in exactly ONE request: the single GET

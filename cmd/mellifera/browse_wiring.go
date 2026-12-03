@@ -97,6 +97,12 @@ type browseWiring struct {
 	// param→key vocabulary listings filter by, resolved through the SAME
 	// declaration the aggregates count under.
 	FacetParams func(libraryID int64) map[string]string
+	// FacetCounts is the folder-scoped facet-count closure wired as
+	// api Deps.FolderFacets: the folder-scoped facet-count
+	// serve closure — a request-time re-aggregation (the FacetIDs posture),
+	// paid only when a folder rides the facets request. Counts are browsing
+	// aids: walk failures floor to empty facets, never an error response.
+	FacetCounts func(ctx context.Context, libraryID int64, pathPrefix string, topLevel bool) ([]browse.Facet, error)
 }
 
 // newBrowseWiring builds the browse Deps and the FacetIDs closure over one
@@ -124,6 +130,7 @@ func newBrowseWiring(
 		},
 		FacetIDs:    c.facetIDs,
 		FacetParams: c.facetParams,
+		FacetCounts: c.facetCounts,
 	}
 }
 
@@ -373,6 +380,78 @@ func (c *browseComposer) facetIDs(ctx context.Context, libraryID int64, filters 
 		}
 	}
 	return sids, iids, nil
+}
+
+// facetCounts counts ONE library's facets scoped to a folder (api
+// Deps.FolderFacets) — the request-time twin of the rebuild aggregates: the
+// library's facet grain walked exactly like facetDocs (series rows for
+// serial modules, paged items otherwise, tombstones skipped), narrowed to
+// the folder BEFORE counting so the chips' counts agree with the
+// folder-filtered grid. Survivors resolve through the SAME pass-built
+// resolver and count under the library's declared keys via
+// browse.CountFacets — the one tallying law. Whole-walk failures floor to
+// empty non-nil facets (the honesty backstop — counts are browsing aids,
+// never a 500); the error leg stays nil in practice, kept for the FacetIDs
+// signature symmetry.
+func (c *browseComposer) facetCounts(ctx context.Context, libraryID int64, pathPrefix string, topLevel bool) ([]browse.Facet, error) {
+	empty := []browse.Facet{}
+	libID := strconv.FormatInt(libraryID, 10)
+	lib, err := c.st.GetLibrary(ctx, libraryID, access.System())
+	if err != nil {
+		slog.Warn("browse: facet count library read failed", "library", libraryID, "error", err)
+		return empty, nil
+	}
+	keep := folderKeep(pathPrefix, topLevel)
+	docs := []json.RawMessage{}
+	if mod, err := c.reg.Get(lib.ModuleID); err == nil && mod.MediaType == "serial" {
+		rows, err := c.st.QuerySeries(ctx, libraryID, "", access.System())
+		if err != nil {
+			slog.Warn("browse: facet count series scan failed", "library", libraryID, "error", err)
+			return empty, nil
+		}
+		for _, sr := range rows {
+			if sr.Status == "deleted" || !keep(sr.RelativePath) {
+				continue
+			}
+			docs = append(docs, sr.Document)
+		}
+		return browse.CountFacets(c.resolver, c.facetKeys(libID), libID, docs), nil
+	}
+	for offset := 0; ; offset += browseWalkBatch {
+		batch, err := c.st.QueryItems(ctx, libraryID, "", "", false, browseWalkBatch, offset, access.System())
+		if err != nil {
+			slog.Warn("browse: facet count item scan failed", "library", libraryID, "error", err)
+			return empty, nil
+		}
+		for _, it := range batch {
+			if it.Status == "deleted" || !keep(it.RelativePath) {
+				continue
+			}
+			docs = append(docs, it.Document)
+		}
+		if len(batch) < browseWalkBatch {
+			return browse.CountFacets(c.resolver, c.facetKeys(libID), libID, docs), nil
+		}
+	}
+}
+
+// folderKeep builds the keep-test one row's relative path must pass: a
+// non-empty prefix keeps rel == prefix AND everything under it — the
+// under-folder law /items filters by, lifted to the facet grain with the
+// == form so a series folder AT the picked prefix carries its own episodes'
+// facets; without a prefix, top_level keeps the no-"/" rows (the literal
+// top-level test on both grains); unscoped keeps everything.
+func folderKeep(pathPrefix string, topLevel bool) func(rel string) bool {
+	switch {
+	case pathPrefix != "":
+		return func(rel string) bool {
+			return rel == pathPrefix || strings.HasPrefix(rel, pathPrefix+"/")
+		}
+	case topLevel:
+		return func(rel string) bool { return !strings.Contains(rel, "/") }
+	default:
+		return func(string) bool { return true }
+	}
 }
 
 // facetCarries reports whether one document's resolver output carries every

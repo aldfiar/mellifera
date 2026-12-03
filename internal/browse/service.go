@@ -200,7 +200,7 @@ func (s *Service) Reconcile() {
 			libs[e.LibraryID] = true
 		}
 		for lib := range libs {
-			reFacets[lib] = countLibraryFacets(s.deps.Resolver, declaredFacetKeys(s.deps.FacetKeys, lib), lib, s.deps.FacetDocs(lib))
+			reFacets[lib] = CountFacets(s.deps.Resolver, declaredFacetKeys(s.deps.FacetKeys, lib), lib, s.deps.FacetDocs(lib))
 		}
 	}
 	merged := make(map[string][]Facet, len(facets)+len(reFacets))

@@ -1370,12 +1370,28 @@ export async function listItems(params: ListItemsParams): Promise<ItemsResponse>
 
 // getLibraryFacets — GET /api/v1/libraries/{id}/facets (facets.go
 // libraryFacets): the library's facet aggregates in the
-// served order (count desc, value asc), served verbatim. 404 for a library
+// served order (count desc, value asc), served verbatim. `folder` scopes the
+// counts to the /items folder params verbatim — a non-empty folder appends
+// path_prefix, the "" folder (top-level files) appends top_level=true, null
+// rides nothing (the getLibraryFolders depth ride-only-when-set idiom,
+// URLSearchParams-encoded like listItems). 404 for a library
 // outside the caller's visible set (the visibility conjunct — surfaced by the
 // caller like any canonical error); 503 "unavailable" when the facets closure
 // is unwired (a wiring fact — the chips hide, they never fake counts).
-export async function getLibraryFacets(id: number): Promise<FacetsResponse> {
-  return apiRequest<FacetsResponse>(ENDPOINTS.libraryFacets(id));
+export async function getLibraryFacets(
+  id: number,
+  folder?: string | null,
+): Promise<FacetsResponse> {
+  const path = ENDPOINTS.libraryFacets(id);
+  const qs = new URLSearchParams();
+  if (folder) {
+    qs.set("path_prefix", folder);
+  } else if (folder === "") {
+    qs.set("top_level", "true");
+  }
+  return apiRequest<FacetsResponse>(
+    qs.size > 0 ? `${path}?${qs.toString()}` : path,
+  );
 }
 
 // ListProgressParams — the optional GET /progress query knobs. limit: server
