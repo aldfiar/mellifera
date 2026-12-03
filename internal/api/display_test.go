@@ -30,7 +30,7 @@ func TestSeriesDisplayNameNamerFor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
-	if _, err := st.UpdateLibrary(ctx, libID, nil, nil, nil,
+	if _, err := st.UpdateLibrary(ctx, libID, nil, nil, nil, nil,
 		strPtr("raw"), strPtr("{title} S{season}E{episode}")); err != nil {
 		t.Fatalf("UpdateLibrary naming options: %v", err)
 	}

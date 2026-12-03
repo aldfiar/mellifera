@@ -51,7 +51,10 @@ admin+client) accepting `{"position_seconds": <integer >= 0>}`: a valid body
 against a known, VISIBLE item upserts the row into the CALLER'S slot and
 returns 200 `{item_id, position_seconds, updated_at}`; a negative or
 non-integer value or a non-canonical body SHALL be 400 `bad_request`; an
-unknown OR INVISIBLE item SHALL be 404 `not_found` (hidden ≡ unknown). The
+unknown OR INVISIBLE item SHALL be 404 `not_found` (hidden ≡ unknown; a
+restricted library's item is invisible to every non-admin caller — the floor
+composes before this route, while an admin's write still lands in the legacy
+slot). The
 endpoint SHALL NOT be retried automatically. After a successful
 `PutProgress` — after the response-relevant store call, before the response
 is written — the handler SHALL invoke a nil-safe
@@ -65,7 +68,12 @@ request; the viewer-carrier pair `WithViewer`/`FromContext` lives in the
 access package, and the api layer is the only production stasher), so the
 cmd-side closure legs — the completion detector included — receive the
 writing viewer with NO signature change. The handler SHALL pass the caller's
-Viewer — the write lands in the caller's own slot, never another user's.
+Viewer — the write lands in the caller's own slot, never another user's. The
+unbound device's ledger reads and writes land in the legacy slot (`user_id`
+0): pre-floor an unbound device read ALL slots on multi-user servers (its
+viewer carried the Admin flag); the set-valued device viewer narrows it to
+its own slot — the deliberate alignment to the accounts spec's legacy-slot
+law.
 
 #### Scenario: Write position for a known item
 
@@ -102,6 +110,11 @@ go test ./internal/api -run TestProgressOnProgress
 - **WHEN** a scoped user PUTs progress for an item inside a library their groups do not carry
 - **THEN** the answer is 404 `not_found` — identical to the unknown-item answer, with no row written
 
+#### Scenario: A restricted item's progress answers unknown and the device reads its own slot
+
+- **WHEN** a non-admin principal PUTs progress for an item inside a restricted library, and an unbound device GETs the progress listing on a multi-user server
+- **THEN** the PUT answers 404 `not_found` with no row written (the admin's PUT stays 200 into the legacy slot), and the device's listing carries only the legacy slot's rows — never another user's
+
 ### Requirement: Progress read endpoints
 
 The API SHALL expose `GET /api/v1/progress` (browse role group) returning
@@ -112,7 +125,9 @@ descending by default, with `sort=recent` restoring pure `updated_at`
 descending order, limited by `limit` (default 20, max 100, non-integer → 400)
 — and `GET /api/v1/progress/{item_id}` returning the caller's single record
 or 404 `not_found` when absent (or the item is gone, tombstoned, or
-invisible). Every read SHALL be viewer-scoped (the caller's own slot) AND
+invisible — a restricted library's items are invisible to every non-admin
+caller: the floor rides the same visible set). Every read SHALL be
+viewer-scoped (the caller's own slot) AND
 visibility-conjunct in SQL BEFORE the limit window (no short pages).
 `rec_score` SHALL be the entity's recommendation score (recommendation-sorting
 capability) carried additively, omitted when scoring is not computable. Reads
@@ -144,6 +159,11 @@ re-keys the state onto a live identity match within one rescan.
 
 - **WHEN** an item's row advances to `deleted` while its positive progress row remains stored, and the caller fetches the listing and the single-item route
 - **THEN** the row is absent from the served listing while the stored row remains untouched in storage — retained for identity adoption and audit; while tombstoned it feeds no served read and no scoring input, and adoption re-keys it onto a live identity match within one rescan — and the single-item route answers 404 `not_found`
+
+#### Scenario: A restricted item's row stops serving the moment the flag lands
+
+- **WHEN** a viewer holds a positive progress row inside a library that flips restricted, and fetches the listing and the single-item route
+- **THEN** the row is absent from the served page (filtered before the limit window) and the single route answers 404 `not_found` — the same one-request staleness semantics as a grant revocation, no restart needed
 
 ### Requirement: Stop-frame re-grab on progress writes
 

@@ -411,7 +411,7 @@ func TestStore_QueryItems_PathFilter(t *testing.T) {
 	assertSet("top-level only", gotFIDs("", true, ""), "fid-top")
 	assertSet("folder+status compose", gotFIDs("ecchi", false, "ready"), "fid-e1", "fid-en")
 	// LibraryFolders parity on the same seed: chip counts == filtered totals.
-	folders, err := s.LibraryFolders(ctx, libID, access.System())
+	folders, err := s.LibraryFolders(ctx, libID, 1, access.System())
 	if err != nil {
 		t.Fatalf("LibraryFolders: %v", err)
 	}

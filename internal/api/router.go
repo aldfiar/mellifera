@@ -89,7 +89,7 @@ type Deps struct {
 	// enrichment): invoked on a gate enable or clear-to-inherit so affected
 	// namespaces re-derive without a rescan. Nil-safe: no-op (INV2).
 	OnSourceGateChanged func(ctx context.Context, libraryID int64)
-	// OnTitleChange is the title-change invalidation seam (browse-scale 3.4):
+	// OnTitleChange is the title-change invalidation seam:
 	// invoked after a CONFIRMED display-name write so the browse index
 	// re-derives the entity. Nil-safe: no-op (INV2).
 	OnTitleChange func(ctx context.Context, entityID string)
@@ -109,14 +109,30 @@ type Deps struct {
 	// 3.3): declared secret names → whether THAT binding's options provide them
 	// (presence-judged); empty map = no declared secrets; nil closure degrades.
 	RequiredSecretsStatus func(moduleID, pluginID string) map[string]bool
-	// LibraryFacets serves one library's facet aggregates (browse-scale 3.2)
-	// as parallel slices in serving order (count desc, value asc), verbatim
-	// (INV2); empty slices = keys honestly absent. Nil-safe: 503.
-	LibraryFacets func(libraryID int64) (keys []string, values [][]string, counts [][]int)
-	// FacetIDs resolves ONE library's facet-filter id sets (browse-scale 3.2):
-	// ids carrying EVERY supplied value; unknown value = empty set, never an
-	// error (budget — see SourceInventory). Nil-safe: 503 when a filter is nil.
-	FacetIDs func(ctx context.Context, libraryID int64, genre, kind, status string) (seriesIDs, itemIDs map[string]bool, err error)
+	// LibraryFacets serves one library's facet aggregates as parallel slices
+	// in serving order (count
+	// desc, value asc), verbatim (INV2); each key's param rides the parallel
+	// params leg — the library's declared param for that key, "" when the key
+	// carries none (a served key outside the current declaration). Empty key
+	// slices = keys honestly absent. Nil-safe: 503.
+	LibraryFacets func(libraryID int64) (keys, params []string, values [][]string, counts [][]int)
+	// FolderFacets serves ONE library's facet aggregates scoped to a folder
+	// (the /items path filters): a request-time re-aggregation through the
+	// same parallel-slice wire as LibraryFacets, the same serving order.
+	// Counts are browsing aids — never an error response. Nil-safe: 503 (the
+	// chips-hide posture, FacetIDs' precedent).
+	FolderFacets func(ctx context.Context, libraryID int64, pathPrefix string, topLevel bool) (keys, params []string, values [][]string, counts [][]int)
+	// FacetParams is the param→key vocabulary ONE library's listings filter by:
+	// cmd-built from the library's module
+	// declaration, the implicit-trio default applied; nil/empty ⇒ no facet
+	// params for the library. Nil-safe: no query param is ever a facet filter.
+	FacetParams func(libraryID int64) map[string]string
+	// FacetIDs resolves ONE library's facet-filter id sets: ids carrying EVERY
+	// requested value, the
+	// filters keyed by the library's DECLARED param names; unknown value =
+	// empty set, never an error (budget — see SourceInventory). Nil-safe: 503
+	// when a filter is nil.
+	FacetIDs func(ctx context.Context, libraryID int64, filters map[string]string) (seriesIDs, itemIDs map[string]bool, err error)
 	// RelayClaim is the relayed-fetch claim closure (client-relayed-fetch D7): the oldest
 	// claimable job for the principal — pool scoped to v's visible set, an invisible job
 	// leaks nothing (found=false → 204; principalHash = the bearer's SHA-256). Nil-safe: 503.
@@ -141,9 +157,9 @@ type Deps struct {
 	// handoffs, object-route path resolution, upload ingest. Nil-safe: the
 	// art routes 503 and the composed artwork field omits.
 	Art *art.Service
-	// BrowseSearch is the global-search hit closure (browse-scale D7): RANKED
+	// BrowseSearch is the global-search hit closure: RANKED
 	// hit ids per group, ids only — display bytes compose live api-side, so a
-	// stale index degrades recall, never falsifies a name (D3). Nil-safe: empty.
+	// stale index degrades recall, never falsifies a name. Nil-safe: empty.
 	BrowseSearch func(query string) (seriesIDs, itemIDs []string)
 	// WatchDefaults is the auto-next countdown seconds (watch-flow-polish D1):
 	// resolved ONCE at the composition root (MELLIFERA_AUTO_NEXT_COUNTDOWN_
@@ -212,7 +228,7 @@ func mountV1Routes(r chi.Router, h *app) {
 		r.Get("/libraries/{id}", h.getLibrary)
 		r.Get("/libraries/{id}/summary", h.librarySummary)
 		r.Get("/libraries/{id}/folders", h.libraryFolders)
-		// Facets (browse-scale D7): per-library facet aggregates, the chip
+		// Facets: per-library facet aggregates, the chip
 		// values the SPA renders verbatim — read-only viewer data.
 		r.Get("/libraries/{id}/facets", h.libraryFacets)
 		r.Get("/items", h.listItems)
@@ -241,7 +257,7 @@ func mountV1Routes(r chi.Router, h *app) {
 		r.Get("/progress", h.listProgress)
 		r.Get("/progress/{item_id}", h.getProgress)
 		r.Put("/progress/{item_id}", h.putProgress)
-		// Home continue rail (browse-scale D5): the ONE server-composed
+		// Home continue rail: the ONE server-composed
 		// round-trip the SPA's home surface renders from — a viewer action
 		// over its own ledger.
 		r.Get("/home", h.home)
@@ -251,9 +267,9 @@ func mountV1Routes(r chi.Router, h *app) {
 		// Watch defaults (watch-flow-polish D1): the wired Deps int served
 		// verbatim (never env-read here).
 		r.Get("/watch-defaults", h.watchDefaults)
-		// Global search (browse-scale D7): ranked hit ids from the
-		// composed-name index, rows composed live through namerFor (the D3
-		// backstop).
+		// Global search: ranked hit ids from the
+		// composed-name index, rows composed live through namerFor (the
+		// honesty backstop).
 		r.Get("/search", h.search)
 		// Playback-event beacon (tv-playback-unblock D7): fire-and-forget
 		// failure telemetry — a viewer action; top-level because the item_id

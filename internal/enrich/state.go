@@ -30,7 +30,7 @@ const (
 	evFailed    enrichEvent = "failed"    // a hard failure (* -> failed)
 	evRetry     enrichEvent = "retry"     // Phase B retry (failed -> pending); exercised by the queue (B1)
 	evDeleted   enrichEvent = "deleted"   // scan-level soft-delete (* -> deleted)
-	evSettled   enrichEvent = "settled"   // B1: async settlement (enriched -> ready)
+	evSettled   enrichEvent = "settled"   // B1: async settlement (pending|parsed|enriched -> ready)
 	evStale     enrichEvent = "stale"     // B1: re-scan change detected (* -> stale)
 	evRehydrate enrichEvent = "rehydrate" // B1: re-enrich after re-scan change (stale -> pending)
 	evRefresh   enrichEvent = "refresh"   // explicit re-enrichment stripped a namespace (ready|enriched -> pending; enrichment D-3)
@@ -56,7 +56,10 @@ type transition struct {
 //	*        --deleted--> deleted   (scan-level soft-delete; enrich never initiates)
 //
 //	B1 (async substrate):
-//	enriched  --settled---> ready   (all queueable sources terminal: done or in-ledger-cooldown)
+//	pending|parsed|enriched --settled-> ready
+//	                                  (settle reaches ready from the in-flight set once every
+//	                                  derivation is terminal — done or in-ledger-cooldown;
+//	                                  success-gated runs still rest at enriched)
 //	new|pending|parsed|enriched|ready|failed --stale--> stale   (re-scan detected a file change)
 //	stale     --rehydrate-> pending (re-enrich the changed file; queue re-derives its work)
 //	stale     --deleted---> deleted
@@ -82,6 +85,8 @@ var transitions = map[transition]string{
 	{statusParsed, evStale}:     statusStale,
 	{statusEnriched, evFailed}:  statusFailed,
 	{statusEnriched, evDeleted}: statusDeleted,
+	{statusPending, evSettled}:  statusReady,
+	{statusParsed, evSettled}:   statusReady,
 	{statusEnriched, evSettled}: statusReady,
 	{statusEnriched, evStale}:   statusStale,
 	{statusReady, evStale}:      statusStale,

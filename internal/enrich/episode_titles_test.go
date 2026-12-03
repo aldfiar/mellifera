@@ -319,10 +319,14 @@ func TestEpisodeTitleRouting(t *testing.T) {
 	t.Run("worker routes a series run titles onto its episodes", func(t *testing.T) {
 		s, reg := queueTestStore(t)
 		seriesID := putSeriesRow(t, s, "serial", 1, "Show.Name.S01", "pending", routedSeriesDoc(1))
-		ep1 := putRoutedEpisode(t, s, 1, episodeRel(1), statusPending, routedEpisodeDoc(1, 1))
-		ep2 := putRoutedEpisode(t, s, 1, episodeRel(2), statusPending, routedEpisodeDoc(2, 1))
+		// The episodes hold `new` (scan-fresh, queue work never begun) with
+		// every source skipped or already-namespaced, so nothing can move their
+		// lifecycle — settle acts on the in-flight set only — and any status
+		// change after the run would be the routing's doing.
+		ep1 := putRoutedEpisode(t, s, 1, episodeRel(1), statusNew, routedEpisodeDoc(1, 1))
+		ep2 := putRoutedEpisode(t, s, 1, episodeRel(2), statusNew, routedEpisodeDoc(2, 1))
 		otherSeason := putRoutedEpisode(t, s, 1,
-			"Show.Name.S01/Show.Name.S02E01.mkv", statusPending, routedEpisodeDoc(1, 2))
+			"Show.Name.S01/Show.Name.S02E01.mkv", statusNew, routedEpisodeDoc(1, 2))
 
 		q := NewQueue(Deps{Store: s, Modules: reg}, fastQueueCfg())
 		q.resolve = serialResolver(map[string]sdk.MetadataSource{
@@ -361,8 +365,8 @@ func TestEpisodeTitleRouting(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GetItem ep %d: %v", ep, err)
 			}
-			if it.Status != statusPending {
-				t.Fatalf("ep %d: status = %q, want untouched pending", ep, it.Status)
+			if it.Status != statusNew {
+				t.Fatalf("ep %d: status = %q, want untouched new", ep, it.Status)
 			}
 		}
 		// The season guard on the real graph: another season's episode in the

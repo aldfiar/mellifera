@@ -142,10 +142,12 @@ func TestLedgerWritesStampViewer(t *testing.T) {
 	})
 
 	t.Run("legacy_viewers_write_slot_zero", func(t *testing.T) {
-		// Progress: the three see-all principals all target (0, item) — the
-		// upsert collapses them onto ONE legacy row, last writer wins.
+		// Progress: the three slot-0 principals all target (0, item) — the
+		// upsert collapses them onto ONE legacy row, last writer wins. The
+		// device's set must carry the item's library (its write rides the
+		// visibility check like any non-Admin writer).
 		for name, v := range map[string]access.Viewer{
-			"system": access.System(), "admin": access.Admin(), "legacy": access.LegacyDevice(),
+			"system": access.System(), "admin": access.Admin(), "legacy": access.LegacyDevice([]int64{seed.libA}),
 		} {
 			if _, err := s.PutProgress(ctx, itemID, 10, v); err != nil {
 				t.Fatalf("PutProgress(%s): %v", name, err)
@@ -163,7 +165,7 @@ func TestLedgerWritesStampViewer(t *testing.T) {
 		}{
 			"system": {access.System(), "w_sys"},
 			"admin":  {access.Admin(), "w_admin"},
-			"legacy": {access.LegacyDevice(), "w_legacy"},
+			"legacy": {access.LegacyDevice([]int64{seed.libA}), "w_legacy"},
 			"zero":   {access.Viewer{}, "w_zero"},
 		}
 		at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)

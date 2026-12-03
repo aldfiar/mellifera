@@ -16,6 +16,7 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.QueryMap
 
 /**
  * The TV client's typed transport (5.3): Retrofit + kotlinx.serialization
@@ -52,17 +53,17 @@ interface MelliferaApi {
 
     /**
      * GET /series?library={id} (listSeries) — scored default order; the
-     * additive facet filters (layout-parity 10.1) ride genre/kind/status,
-     * each present on the wire ONLY when non-null. No client-side value
-     * validation — an unknown value rides verbatim and the server's honest
-     * empty list IS the answer.
+     * facet conjuncts ride [facetParams] verbatim — the map IS the
+     * param→value query the server's declared vocabulary filters by (the
+     * served-param law: the params come from the facets response, never
+     * from client-side names), an empty map leaving the bare scored
+     * listing. No client-side value validation — an unknown value rides
+     * verbatim and the server's honest empty list IS the answer.
      */
     @GET("api/v1/series")
     suspend fun series(
         @Query("library") libraryId: Long,
-        @Query("genre") genre: String? = null,
-        @Query("kind") kind: String? = null,
-        @Query("status") status: String? = null,
+        @QueryMap facetParams: Map<String, String> = emptyMap(),
     ): SeriesListResponse
 
     /**

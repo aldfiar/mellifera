@@ -1,0 +1,4 @@
+schema: lite
+created: 2026-11-30
+goal: give terminal-zero-success chains a settle path to ready so items converge
+  instead of freezing

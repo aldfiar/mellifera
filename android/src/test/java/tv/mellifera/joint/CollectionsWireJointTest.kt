@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
+import tv.mellifera.assertDrained
 import tv.mellifera.browse.BrowseFlow
 import tv.mellifera.net.Api
 import tv.mellifera.net.ItemDto
@@ -119,11 +120,28 @@ class CollectionsWireJointTest {
     """.trimIndent()
 
     /** facetsResponse verbatim (facets.go — layout-parity 10.1): counted
-     * values verbatim, the closure's serving order untouched. */
+     * values verbatim, the closure's serving order untouched, each key's
+     * served query param riding along (the served-param law). */
     private val facetsFull = """
         {"facets":[
-          {"key":"genre","values":[{"value":"Комедия","count":12},{"value":"Драма","count":7}]},
-          {"key":"status","values":[{"value":"ongoing","count":3}]}
+          {"key":"genres","param":"genre","values":[{"value":"Комедия","count":12},{"value":"Драма","count":7}]},
+          {"key":"status","param":"status","values":[{"value":"ongoing","count":3}]}
+        ]}
+    """.trimIndent()
+
+    /**
+     * facetsResponse verbatim with a DECLARED vocabulary: the implicit
+     * trio in served order plus the declared cast/studio keys — each key
+     * carrying the query param its module's filter_fields declared (the
+     * canonical trio params are load-bearing wire names; the declared ones
+     * are names the client never hardcodes).
+     */
+    private val facetsDeclaredFull = """
+        {"facets":[
+          {"key":"genres","param":"genre","values":[{"value":"Комедия","count":12},{"value":"Драма","count":7}]},
+          {"key":"status","param":"status","values":[{"value":"ongoing","count":3}]},
+          {"key":"cast","param":"cast","values":[{"value":"Морено","count":4}]},
+          {"key":"studio","param":"studio","values":[{"value":"Sunrise","count":2}]}
         ]}
     """.trimIndent()
 
@@ -360,5 +378,74 @@ class CollectionsWireJointTest {
             server.takeRequestOrFail("CollectionsWireJointTest.tv_and_image_bodies_walk_the_paged_stream").path,
         )
         assertEquals(6, server.requestCount)
+    }
+
+    /**
+     * The serial body's DECLARED facet vocabulary (facets.go — the
+     * served-param law): the implicit trio rides /series with its canonical
+     * params, and a DECLARED cast/studio param — a name the client never
+     * hardcodes — rides the /series REQUEST LINE verbatim after
+     * flow.toggleFacet, pinning both sides of the served-param fix in one
+     * wire: the chips write [BrowseFlow.toggleFacet] by facet.param and
+     * [BrowseFlow] passes the selection map onto the query whole, so a
+     * picked chip reaches the server under the name its vocabulary
+     * declared.
+     */
+    @Test
+    fun series_filters_carry_the_served_param() = runBlocking {
+        server.enqueue(json(fullLibraries))
+        server.enqueue(json(facetsDeclaredFull))
+        server.enqueue(json(serialGrid))
+        server.enqueue(json(serialGrid))
+        server.enqueue(json(serialGrid))
+
+        flow.enter()
+        flow.selectLibrary(1L)
+
+        // The decoded facets carry their served params (the trio's
+        // canonical names + the declared ones) — the names the chips write
+        // and /series filters by.
+        val facets = flow.state.value.facets
+        assertEquals(listOf("genres", "status", "cast", "studio"), facets.map { it.key })
+        assertEquals(listOf("genre", "status", "cast", "studio"), facets.map { it.param })
+
+        // The entry walk's own legs consumed first (takeRequest pops in
+        // order): libraries → the activation's facets.
+        assertEquals(
+            "/api/v1/libraries",
+            server.takeRequestOrFail("CollectionsWireJointTest.series_filters_carry_the_served_param").path,
+        )
+        assertEquals(
+            "/api/v1/libraries/1/facets",
+            server.takeRequestOrFail("CollectionsWireJointTest.series_filters_carry_the_served_param").path,
+        )
+
+        // The implicit trio rides UNCHANGED: an empty selection leaves the
+        // bare scored listing — library alone, no filter legs.
+        assertEquals(
+            "/api/v1/series?library=1",
+            server.takeRequestOrFail("CollectionsWireJointTest.series_filters_carry_the_served_param").path,
+        )
+
+        // A DECLARED param's pick rides the request line under its served
+        // name — the toggle writes the param-keyed map, the map IS the
+        // query (a picked chip reaches /series even though the client
+        // never names "studio" anywhere).
+        flow.toggleFacet("studio", "Sunrise")
+        assertEquals(
+            "/api/v1/series?library=1&studio=Sunrise",
+            server.takeRequestOrFail("CollectionsWireJointTest.series_filters_carry_the_served_param").path,
+        )
+        assertEquals(mapOf("studio" to "Sunrise"), flow.state.value.facetSelection)
+
+        // A second declared param joins as a conjunct — AND across params,
+        // each under its own served name (the non-ASCII value asserted
+        // decoded off the request's URL, the MockWebServer idiom).
+        flow.toggleFacet("cast", "Морено")
+        val both = server.takeRequestOrFail("CollectionsWireJointTest.series_filters_carry_the_served_param")
+        assertEquals("/api/v1/series", both.requestUrl!!.encodedPath)
+        assertEquals("Морено", both.requestUrl!!.queryParameter("cast"))
+        assertEquals("Sunrise", both.requestUrl!!.queryParameter("studio"))
+        server.assertDrained("CollectionsWireJointTest.series_filters_carry_the_served_param", 5)
     }
 }

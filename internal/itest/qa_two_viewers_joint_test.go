@@ -573,7 +573,10 @@ func qaTwoViewWriteFixtures(t *testing.T, root string) {
 
 // qaTwoViewRequireFloored pins the MUTED serve's posture: every series and
 // episode display composes the parser title (never the muted source's RU
-// pick) and no artwork composes (the muted source owns the only poster).
+// pick); the series artwork stays absent (the muted source owns the only
+// poster), and each episode card carries ONLY its own thumb route — the
+// shikimori/series poster must never surface past the mute. The thumb itself
+// is item-local media, mute-blind by design.
 func qaTwoViewRequireFloored(t *testing.T, j *qaTwoViewJoint, token string) {
 	t.Helper()
 	sr := qaTwoViewSeriesRow(t, qaTwoViewSeriesRows(t, j, token))
@@ -591,10 +594,19 @@ func qaTwoViewRequireFloored(t *testing.T, j *qaTwoViewJoint, token string) {
 		if it.Display != want[it.RelativePath] {
 			t.Errorf("muted item %q display = %q, want the floored %q", it.RelativePath, it.Display, want[it.RelativePath])
 		}
-		if it.Artwork != nil {
-			t.Errorf("muted item %q artwork = %q, want absent (the series fallback floors past the muted source too)", it.RelativePath, *it.Artwork)
+		wantArt := "/items/" + it.ID + "/media?variant=thumb"
+		if it.Artwork == nil || *it.Artwork != wantArt {
+			t.Errorf("muted item %q artwork = %s, want the item's own thumb route %q (never the muted source's poster)", it.RelativePath, qaTwoViewArtOr(it.Artwork), wantArt)
 		}
 	}
+}
+
+// qaTwoViewArtOr renders an artwork pointer for failure messages (nil -> absent).
+func qaTwoViewArtOr(a *string) string {
+	if a == nil {
+		return "<absent>"
+	}
+	return *a
 }
 
 // TestSameCollectionTwoViewers is the l6-accounts 10.2 joint acceptance
@@ -711,8 +723,12 @@ func TestSameCollectionTwoViewers(t *testing.T) {
 			if it.Display != want[it.RelativePath] {
 				t.Errorf("clean item %q display = %q, want the composed %q", it.RelativePath, it.Display, want[it.RelativePath])
 			}
-			if it.Artwork == nil || *it.Artwork != qaTwoViewArtwork {
-				t.Errorf("clean item %q artwork = %v, want the staged series poster %q (the lazy series fallback)", it.RelativePath, it.Artwork, qaTwoViewArtwork)
+			// The episode card composes its OWN thumb (item-local media floors
+			// before the series fallback reads), not the staged series poster —
+			// the poster stays on the series row only.
+			wantArt := "/items/" + it.ID + "/media?variant=thumb"
+			if it.Artwork == nil || *it.Artwork != wantArt {
+				t.Errorf("clean item %q artwork = %s, want the item's own thumb route %q", it.RelativePath, qaTwoViewArtOr(it.Artwork), wantArt)
 			}
 		}
 		// The clean chain carries the source enabled.

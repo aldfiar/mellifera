@@ -249,7 +249,7 @@ func TestModuleDefaultItemName(t *testing.T) {
 	})
 
 	t.Run("library_option_beats_module_default", func(t *testing.T) {
-		if _, err := st.UpdateLibrary(ctx, libID, nil, nil, nil, nil, strPtr("{season}x{episode}")); err != nil {
+		if _, err := st.UpdateLibrary(ctx, libID, nil, nil, nil, nil, nil, strPtr("{season}x{episode}")); err != nil {
 			t.Fatalf("UpdateLibrary option: %v", err)
 		}
 		a := newApp(ModulePresentation{ItemName: "{title} · S{season}E{episode}"}, nil)
@@ -263,7 +263,7 @@ func TestModuleDefaultItemName(t *testing.T) {
 		if got := n.ItemName(it, ""); got != "01x03" {
 			t.Fatalf("composed = %q, want the option-driven composition", got)
 		}
-		if _, err := st.UpdateLibrary(ctx, libID, nil, nil, nil, nil, strPtr("")); err != nil {
+		if _, err := st.UpdateLibrary(ctx, libID, nil, nil, nil, nil, nil, strPtr("")); err != nil {
 			t.Fatalf("reset option: %v", err)
 		}
 	})

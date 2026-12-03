@@ -39,6 +39,11 @@ export interface UpdateLibraryRequest {
   // {episode}); refusals surface through the canonical inline-error path.
   naming_group_style?: string;
   naming_element_name?: string;
+  // restricted — the per-library visibility floor: a restricted library is
+  // invisible to non-admin viewers (grant-based; zero grants = hidden).
+  // Absent changes nothing; the admin edit overlay sends the switch's
+  // current state.
+  restricted?: boolean;
 }
 
 // handlers.go parserBinding — one entry of module.parsers (element-pages 3.4):
@@ -93,6 +98,12 @@ export interface LibraryDTO {
   // absent field must mean unset, not a type hole.
   naming_group_style?: string;
   naming_element_name?: string;
+  // restricted — the visibility floor echoed with the row (handlers.go
+  // libraryDTO.Restricted). Non-admin callers never receive a restricted
+  // library at all, so there is no field-level hiding anywhere. Optional in
+  // TS like the other additive fields: an absent field must mean unset, not
+  // a type hole.
+  restricted?: boolean;
 }
 
 // handlers.go librarySummaryResponse — the constant-time count + last-update
@@ -104,15 +115,16 @@ export interface LibrarySummary {
   updated_at: string;
 }
 
-// handlers.go folderDTO — one depth-1 folder prefix + its item count (GET
-// /api/v1/libraries/{id}/folders, web-ui-phase-3 group 1). Top-level files
+// handlers.go folderDTO — one folder prefix + its item count (GET
+// /api/v1/libraries/{id}/folders, web-ui-phase-3 group 1): depth-1 prefixes
+// by default, deeper composition via ?depth= (server-capped). Top-level files
 // report path "".
 export interface LibraryFolderDTO {
   path: string;
   items: number; // int64
 }
 
-// handlers.go libraryFoldersResponse — depth-1 prefixes, path-sorted; empty
+// handlers.go libraryFoldersResponse — folder prefixes, path-sorted; empty
 // array, never null
 export interface LibraryFoldersResponse {
   folders: LibraryFolderDTO[];
@@ -666,36 +678,30 @@ export interface ItemResponse {
 // depth), top_level=true only "/"-free paths. They are mutually exclusive on
 // the wire (api 400s on both) and the request omits whichever is unset.
 //
-// genre/kind (browse-scale 3.2, additive facet filters): the movies grid's
-// facet chips ride here. Deliberately NO facet `status` field — on /items the
-// `status` param name is pinned to the enrichment-lifecycle filter by the
-// living specs, so the chip trio is genre/kind only on this endpoint.
+// facets (additive facet filters): the movies grid's
+// facet chips ride here as the param-keyed FacetSelection record — every
+// selected entry is appended verbatim as ?{param}={value}. NO per-key fields:
+// the served param names ARE the wire contract (zero per-key code paths).
+// The endpoint-exclusion law lives at the chip lane (FacetChips' exclude),
+// not in this shape — /items ignores a facet `status` param server-side (its
+// `status` name is pinned to the enrichment-lifecycle filter), so the lane
+// never renders nor sends one.
 export interface ListItemsParams {
   library: number;
   status?: string;
   path_prefix?: string;
   top_level?: boolean;
-  genre?: string;
-  kind?: string;
+  facets?: FacetSelection;
   limit?: number;
   offset?: number;
 }
 
-// FacetKey — the client-side wiring vocabulary of the three facet keys the
-// browse index aggregates (browse-scale 2.2): the About block's genres, kind
-// and status facts. The wire (FacetDTO.key) stays typed `string` — served
-// bytes — this union names only what the grids wire chips for.
-export type FacetKey = "genres" | "kind" | "status";
-
-// FacetSelection — a grid's active facet chips: one picked value per key at
-// most (the server takes a single value per param), absent = unselected. The
-// serial grid selects all three keys onto /series; the movies grid only
-// genre/kind onto /items.
-export interface FacetSelection {
-  genre?: string;
-  kind?: string;
-  status?: string;
-}
+// FacetSelection — a grid's active facet chips, keyed by the SERVED param:
+// one picked value per param at most (the server
+// takes a single value per param), absent = unselected. The record IS the
+// query — the listing builders append every entry verbatim — so the grid
+// never re-derives a key→param mapping client-side.
+export type FacetSelection = Record<string, string>;
 
 // FacetValueDTO — one counted facet value (facets.go facetValueDTO): the
 // served fact rendered verbatim with its per-library count. Count >= 1 always
@@ -706,10 +712,13 @@ export interface FacetValueDTO {
 }
 
 // FacetDTO — one facet key's counted values (facets.go facetDTO): only keys
-// some document's resolved About block carries are present; a photo library
-// serves an empty list.
+// some document's resolved fact block carries are present; a photo library
+// serves an empty list. param is the served query parameter the facet's
+// filter rides on the listing endpoints — the chip lane keys selection and
+// toggles by it, never by the key.
 export interface FacetDTO {
   key: string;
+  param: string;
   values: FacetValueDTO[];
 }
 
@@ -1087,7 +1096,7 @@ export const ENDPOINTS = {
   adminModuleSourceOptions: (moduleId: string, pluginId: string): string =>
     `/api/v1/admin/modules/${moduleId}/sources/${pluginId}/options`,
   // libraryFacets — GET /api/v1/libraries/{id}/facets (facets.go
-  // libraryFacets, browse-scale 3.2): the index's per-library facet
+  // libraryFacets): the index's per-library facet
   // aggregates, viewer-scoped like every browse route. Only getLibraryFacets
   // should call it.
   libraryFacets: (id: number): string => `/api/v1/libraries/${id}/facets`,
@@ -1115,7 +1124,7 @@ export const ENDPOINTS = {
     `/api/v1/items/${id}/media?variant=sidecar&n=${String(n)}`,
   series: "/api/v1/series",
   seriesEpisodes: (id: string): string => `/api/v1/series/${id}/episodes`,
-  // search — GET /api/v1/search (search.go search, browse-scale 3.1): the
+  // search — GET /api/v1/search (search.go search): the
   // grouped global search over the composed-name index — ≤8 series + ≤8
   // items, server-ranked. Only the `search` read should call it.
   search: "/api/v1/search",
@@ -1142,10 +1151,10 @@ export const ENDPOINTS = {
   // empty list clears.
   itemParsers: (id: string): string => `/api/v1/items/${id}/parsers`,
   progress: "/api/v1/progress",
-  // home — GET /api/v1/home (internal/api/home.go, browse-scale D5/D7): the
+  // home — GET /api/v1/home (internal/api/home.go): the
   // ONE server-composed continue rail the SPA's home surface renders from —
-  // ≤50 scored ContinueRows, no parameters by design (D5's declined
-  // alternatives). Only getHome should call it.
+  // ≤50 scored ContinueRows, no parameters by design. Only getHome should
+  // call it.
   home: "/api/v1/home",
   // Playback verbs (packaged-playback): the read-only descriptor and the
   // single playback mutation (POST /play with {retry:true} re-enqueues a
@@ -1316,12 +1325,17 @@ export async function getLibrarySummary(id: number): Promise<LibrarySummary> {
 }
 
 // getLibraryFolders — GET /api/v1/libraries/{id}/folders (handlers.go
-// libraryFolders). Depth-1 subfolder prefixes + item counts, path-sorted; 404
-// with the canonical not_found body for an unknown library.
+// libraryFolders). Subfolder prefixes + item counts, path-sorted; depth-1 by
+// default, `?depth=` rides the request only when set (server caps above 5);
+// 404 with the canonical not_found body for an unknown library.
 export async function getLibraryFolders(
   id: number,
+  depth?: number,
 ): Promise<LibraryFoldersResponse> {
-  return apiRequest<LibraryFoldersResponse>(ENDPOINTS.libraryFolders(id));
+  const path = ENDPOINTS.libraryFolders(id);
+  return apiRequest<LibraryFoldersResponse>(
+    depth === undefined ? path : `${path}?depth=${depth}`,
+  );
 }
 
 // listItems — GET /api/v1/items?library=&status=&limit=&offset= (handlers.go:
@@ -1340,11 +1354,10 @@ export async function listItems(params: ListItemsParams): Promise<ItemsResponse>
   if (params.top_level !== undefined) {
     qs.set("top_level", "true");
   }
-  if (params.genre) {
-    qs.set("genre", params.genre);
-  }
-  if (params.kind) {
-    qs.set("kind", params.kind);
+  for (const [param, value] of Object.entries(params.facets ?? {})) {
+    if (value) {
+      qs.set(param, value);
+    }
   }
   if (params.limit !== undefined) {
     qs.set("limit", String(params.limit));
@@ -1356,13 +1369,29 @@ export async function listItems(params: ListItemsParams): Promise<ItemsResponse>
 }
 
 // getLibraryFacets — GET /api/v1/libraries/{id}/facets (facets.go
-// libraryFacets, browse-scale 3.2): the library's facet aggregates in the
-// served order (count desc, value asc), served verbatim. 404 for a library
+// libraryFacets): the library's facet aggregates in the
+// served order (count desc, value asc), served verbatim. `folder` scopes the
+// counts to the /items folder params verbatim — a non-empty folder appends
+// path_prefix, the "" folder (top-level files) appends top_level=true, null
+// rides nothing (the getLibraryFolders depth ride-only-when-set idiom,
+// URLSearchParams-encoded like listItems). 404 for a library
 // outside the caller's visible set (the visibility conjunct — surfaced by the
 // caller like any canonical error); 503 "unavailable" when the facets closure
 // is unwired (a wiring fact — the chips hide, they never fake counts).
-export async function getLibraryFacets(id: number): Promise<FacetsResponse> {
-  return apiRequest<FacetsResponse>(ENDPOINTS.libraryFacets(id));
+export async function getLibraryFacets(
+  id: number,
+  folder?: string | null,
+): Promise<FacetsResponse> {
+  const path = ENDPOINTS.libraryFacets(id);
+  const qs = new URLSearchParams();
+  if (folder) {
+    qs.set("path_prefix", folder);
+  } else if (folder === "") {
+    qs.set("top_level", "true");
+  }
+  return apiRequest<FacetsResponse>(
+    qs.size > 0 ? `${path}?${qs.toString()}` : path,
+  );
 }
 
 // ListProgressParams — the optional GET /progress query knobs. limit: server
@@ -1393,7 +1422,7 @@ export async function listProgress(
   return apiRequest<ProgressListResponse>(path);
 }
 
-// ---- Home continue rail (browse-scale D5/D7) --------------------------------
+// ---- Home continue rail ------------------------------------------------------
 //
 // home.go's wire shapes, mirrored verbatim — the SPA renders these served
 // fields and derives NOTHING: no name composition (display_name is served),
@@ -1455,7 +1484,7 @@ export interface HomeResponse {
   continue: ContinueRow[];
 }
 
-// getHome — GET /api/v1/home (internal/api/home.go home, browse-scale 3.3).
+// getHome — GET /api/v1/home (internal/api/home.go home).
 // ONE bounded round-trip replacing the home surface's 1+N fan-out; rows are
 // the calling viewer's ledger consumption, visibility-conjunct server-side.
 export async function getHome(): Promise<HomeResponse> {
@@ -1468,22 +1497,19 @@ export async function getHome(): Promise<HomeResponse> {
 // whole, relative_path-ordered. A series' episodes are a SEPARATE call
 // (getSeriesEpisodes) and are never fetched eagerly per series.
 //
-// filters (browse-scale 3.2, additive facet filters): the serial grid's
-// genre/kind/status chips ride here — each sent only when selected ("" = no
-// filter server-side; an unknown value serves 200 empty, never an error).
+// filters (additive facet filters): the serial
+// grid's facet chips ride here — the param-keyed FacetSelection record IS the
+// query: every selected entry is appended verbatim as ?{param}={value} ("" =
+// no filter server-side; an unknown value serves 200 empty, never an error).
 export async function getSeries(
   libraryId: number,
   filters: FacetSelection = {},
 ): Promise<SeriesListResponse> {
   const qs = new URLSearchParams({ library: String(libraryId) });
-  if (filters.genre) {
-    qs.set("genre", filters.genre);
-  }
-  if (filters.kind) {
-    qs.set("kind", filters.kind);
-  }
-  if (filters.status) {
-    qs.set("status", filters.status);
+  for (const [param, value] of Object.entries(filters)) {
+    if (value) {
+      qs.set(param, value);
+    }
   }
   return apiRequest<SeriesListResponse>(`${ENDPOINTS.series}?${qs.toString()}`);
 }
@@ -1497,8 +1523,8 @@ export async function getSeriesEpisodes(seriesId: string): Promise<ItemsResponse
   return apiRequest<ItemsResponse>(ENDPOINTS.seriesEpisodes(seriesId));
 }
 
-// search.go searchResponse — the ONE wire shape of GET /api/v1/search
-// (browse-scale 3.1): the two bounded groups, each entry the SAME grid DTO
+// search.go searchResponse — the ONE wire shape of GET /api/v1/search:
+// the two bounded groups, each entry the SAME grid DTO
 // the /series and /items listings serve (SeriesDTO / ItemDTO). Both arrays
 // are always present — empty when nothing matched, because no match is 200
 // empty, never an error.
@@ -1507,7 +1533,7 @@ export interface SearchResponse {
   items: ItemDTO[];
 }
 
-// search — GET /api/v1/search?q={q} (search.go search, browse-scale 5.1).
+// search — GET /api/v1/search?q={q} (search.go search).
 // `signal` rides the AbortController the palette owns per debounced query:
 // the next keystroke's request aborts the previous in-flight one. 400/500
 // surface as canonical ApiErrors — the palette renders them inline, retry:0

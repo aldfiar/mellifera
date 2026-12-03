@@ -13,11 +13,11 @@ import tv.mellifera.assertDrained
 import tv.mellifera.takeRequestOrFail
 
 /**
- * The facet wire's contract pins (layout-parity task 10.1, over a real
- * MockWebServer round trip — pure JVM): the /libraries/{id}/facets
- * response shape parse (the L6 mirror of internal/api/facets.go), the
- * /series facet-param passthrough (params on the wire ONLY when non-null),
- * and the unknown value's honest empty list.
+ * The facet wire's contract pins (over a real MockWebServer round trip —
+ * pure JVM): the /libraries/{id}/facets response shape parse — counted
+ * values verbatim plus each key's served query param — the /series
+ * facet-param passthrough in the QueryMap wire form (the param→value map
+ * rides the query verbatim), and the unknown value's honest empty list.
  */
 class FacetsTest {
     private lateinit var server: MockWebServer
@@ -47,8 +47,9 @@ class FacetsTest {
             json(
                 """
                 {"facets":[
-                  {"key":"genre","values":[{"value":"Комедия","count":12},{"value":"Драма","count":7}]},
-                  {"key":"status","values":[{"value":"ongoing","count":3}]}
+                  {"key":"genres","param":"genre","values":[{"value":"Комедия","count":12},{"value":"Драма","count":7}]},
+                  {"key":"status","param":"status","values":[{"value":"ongoing","count":3}]},
+                  {"key":"cast","values":[{"value":"Морено","count":4}]}
                 ]}
                 """.trimIndent(),
             ),
@@ -57,7 +58,11 @@ class FacetsTest {
         val recorded = server.takeRequestOrFail("FacetsTest.facets_response_shape_parses")
         assertEquals("GET", recorded.method)
         assertEquals("/api/v1/libraries/1/facets", recorded.path)
-        assertEquals(listOf("genre", "status"), answer.facets.map { it.key })
+        assertEquals(listOf("genres", "status", "cast"), answer.facets.map { it.key })
+        // The served param decodes verbatim per key — and the blank-param
+        // absence law: a facet whose param is omitted decodes "" (the
+        // client renders no chips for it).
+        assertEquals(listOf("genre", "status", ""), answer.facets.map { it.param })
         assertEquals("Комедия", answer.facets[0].values[0].value)
         assertEquals(12, answer.facets[0].values[0].count)
         assertEquals("Драма", answer.facets[0].values[1].value)
@@ -78,11 +83,11 @@ class FacetsTest {
 
     @Test
     fun series_params_ride_only_when_set() = runBlocking {
-        // The facet conjuncts ride /series' query — ONE value per param, AND
-        // across params; a null param stays OFF the wire (never an empty
-        // filter leg).
+        // The QueryMap wire form: the param→value map rides /series' query
+        // verbatim — ONE value per param, AND across params; a param absent
+        // from the map stays OFF the wire (never an empty filter leg).
         server.enqueue(json("""{"items":[]}"""))
-        api.service.series(1, genre = "Комедия", kind = null, status = "ongoing")
+        api.service.series(1, mapOf("genre" to "Комедия", "status" to "ongoing"))
         val filtered = server.takeRequestOrFail("FacetsTest.series_params_ride_only_when_set")
         assertEquals("/api/v1/series", filtered.requestUrl!!.encodedPath)
         assertEquals("1", filtered.requestUrl!!.queryParameter("library"))
@@ -106,7 +111,7 @@ class FacetsTest {
         // verbatim and the server's empty listing IS the answer (handlers.go
         // listSeries over the facet id-set).
         server.enqueue(json("""{"items":[]}"""))
-        val answer = api.service.series(1, genre = "никогда-не-существовал")
+        val answer = api.service.series(1, mapOf("genre" to "никогда-не-существовал"))
         val recorded = server.takeRequestOrFail("FacetsTest.unknown_value_gets_the_honest_empty_list")
         assertEquals("никогда-не-существовал", recorded.requestUrl!!.queryParameter("genre"))
         assertTrue(answer.items.isEmpty())

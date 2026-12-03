@@ -30,7 +30,10 @@ the same headers and no body. Non-image content SHALL carry
 download, they are not presented inline. The endpoint serves static bytes
 only: no transcoding, no adaptive streaming on this surface — in-browser
 video playback is served by the packaged-playback capability's token-gated
-playback surface, not here.
+playback surface, not here. An item inside a restricted library SHALL answer
+404 `not_found` to every non-admin caller — the floor rides the caller's
+resolved viewer before any byte resolution, and the gate is media-type-blind
+(photo and video identical).
 
 #### Scenario: Media sits behind the bearer gate
 - **WHEN** `/api/v1/items/{id}/media` is called with no credentials, and then with a valid bearer token
@@ -76,6 +79,11 @@ set -e
 go test ./internal/api -run 'TestItemMediaThumb|TestItemMediaOriginal|TestItemMediaSidecar'
 ```
 <!-- /wf:probe -->
+
+#### Scenario: A restricted item's media answers unknown
+
+- **WHEN** a non-admin caller requests `GET /api/v1/items/{id}/media` (any variant) for an item inside a library that flips restricted
+- **THEN** the answer is 404 `not_found` — identical to the unknown-item answer, no bytes and no variant resolved — while the admin token still serves the same URL
 
 ### Requirement: Media resolution from the stored document
 
@@ -164,7 +172,11 @@ media token mint or the playback descriptor closure runs. An item that is
 unknown OR INVISIBLE to the caller SHALL answer 404 `not_found` with the
 canonical error body — no media token is ever minted, no manifest is ever
 composed, and the closure signatures are untouched (the pre-check rides the
-handler). Existing responses for visible items SHALL be unchanged.
+handler). Existing responses for visible items SHALL be unchanged; the
+restricted floor composes here by construction — a restricted library's item
+is invisible to every non-admin caller, so no token is ever minted for it
+(pre-flip residual: a token minted while the item was visible stays valid
+until its TTL — the hard revoke is a restart with a fresh media secret).
 
 #### Scenario: No token is minted for a hidden item
 
@@ -175,3 +187,31 @@ handler). Existing responses for visible items SHALL be unchanged.
 
 - **WHEN** a caller whose viewer carries the item's library posts `/play` and requests `/playback`
 - **THEN** the responses are byte-identical to today's — the pre-check is invisible on the allowed path
+
+#### Scenario: No token is minted for a restricted item
+
+- **WHEN** a non-admin caller posts `/play` (or requests `/playback`) for an item inside a restricted library
+- **THEN** the answer is 404 `not_found` — identical to the unknown-item answer, no media token exists, and no playback closure ran
+
+### Requirement: Serving residuals under the restricted floor
+
+Two serving-surface residuals are named and accepted: (1) a media token
+minted BEFORE a library flips restricted SHALL stay valid until its
+time-to-live — the pre-mint gate cannot retro-revoke, and the hard revoke is
+an operator restart with a fresh media secret; (2) an art object oid learned
+before the flip SHALL keep serving — art URLs are capability URLs resolved by pure
+path lookup with zero store reads (the pinned serve law), cached private,
+and garbage-collected by reference loss when composition stops referencing
+them. Composition for non-admin callers SHALL NOT reference restricted
+libraries' entities, so the oid residual is bounded by reference loss and
+TTL — no serve-path store read SHALL be added to close either residual.
+
+#### Scenario: Pre-flip media token stays valid to TTL
+
+- **WHEN** a media token is minted for an item, the item's library then flips restricted, and the same token requests the playback surface until expiry
+- **THEN** the token keeps working until its TTL elapses — the accepted residual; no serve-path visibility re-check exists
+
+#### Scenario: Pre-learned art oid keeps serving until reference loss
+
+- **WHEN** an art object oid was learned while a library was visible and the library then flips restricted
+- **THEN** the oid keeps serving to whoever holds the URL (capability semantics, private cache) and drops out once composition no longer references it and GC sweeps — the serve path stays zero-read

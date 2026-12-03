@@ -39,10 +39,17 @@ func TestVisibleWhereShapes(t *testing.T) {
 			args:   nil,
 		},
 		{
-			name:   "legacy device sees all — no clause, no args",
-			viewer: access.LegacyDevice(),
+			name:   "legacy device — IN-list over its resolved set",
+			viewer: access.LegacyDevice([]int64{1, 2, 3}),
 			col:    "library_id",
-			clause: "",
+			clause: "library_id IN (?,?,?)",
+			args:   []any{int64(1), int64(2), int64(3)},
+		},
+		{
+			name:   "legacy device with empty set — fail closed",
+			viewer: access.LegacyDevice(nil),
+			col:    "library_id",
+			clause: "1=0",
 			args:   nil,
 		},
 		{

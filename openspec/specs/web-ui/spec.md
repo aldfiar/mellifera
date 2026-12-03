@@ -77,12 +77,15 @@ The OpenAPI spec SHALL be code-generated from handler annotations (swag) — nev
 
 The API SHALL expose `GET /api/v1/libraries` (admin+client) returning every
 library VISIBLE TO THE CALLER via `store.ListLibraries` as
-`{items:[{id, module_id, root_path, display_name, description}]}` where
-`description` is the library's human description (empty string when unset).
-A user principal's listing SHALL contain exactly the union of its groups'
+`{items:[{id, module_id, root_path, display_name, description, restricted}]}`
+where `description` is the library's human description (empty string when
+unset) and `restricted` is the additive adult-gate flag (false for every
+library a non-admin caller can see — a restricted library never reaches
+their listing at all). A user principal's listing SHALL contain exactly the
+union of its groups'
 member Collections — an invisible library is indistinguishable from a
 nonexistent one; legacy principals and admin-role users keep the full
-listing.
+non-restricted listing.
 
 #### Scenario: Listing created libraries
 
@@ -101,6 +104,11 @@ go test ./internal/api -run TestLibraryListDescription
 
 - **WHEN** a user whose groups carry libraries 1 and 3 calls `GET /api/v1/libraries` on a four-library server
 - **THEN** the response lists exactly libraries 1 and 3 — no 403, no empty-marker for the hidden pair
+
+#### Scenario: The admin listing echoes the restricted flag
+
+- **WHEN** an admin lists libraries after flagging one restricted
+- **THEN** the flagged entry carries `restricted: true` and the others false — and no non-admin caller ever observes a `restricted: true` entry, because such libraries never reach their listing
 
 ### Requirement: Item detail endpoint
 
@@ -178,8 +186,10 @@ documented as OS-mounted) POSTing `{module_id, root_path, display_name,
 description}` to `POST /api/v1/libraries`; and an **edit overlay** per row —
 opened by Edit, rendering Name (input), Type (read-only, fixed at creation),
 Description (input), Root folder (read-only monospace with the identity warning
-"moving the root re-identifies all items") — submitting
-`PATCH /api/v1/libraries/{id}` with `{display_name, description}`. The overlay
+"moving the root re-identifies all items"), and a Restricted switch (the
+adult-gate flag; on means only admin principals ever see the collection) —
+submitting
+`PATCH /api/v1/libraries/{id}` with `{display_name, description, restricted?}`. The overlay
 SHALL surface canonical errors inline (400 for an immutable-field attempt, 404
 unknown) without auto-retry. The panel SHALL NOT render a plugin/enrich status
 section.
@@ -236,6 +246,11 @@ test ! -e web/src/pages/admin/Status.tsx
 ! grep -rn "admin/status" web/src/pages/admin/
 ```
 <!-- /wf:probe -->
+
+#### Scenario: The edit overlay flips the restricted switch
+
+- **WHEN** the admin opens a row's edit overlay, toggles Restricted on, and submits; then a device token lists libraries
+- **THEN** the PATCH carried the restricted field, the row's stored flag reads true on the next admin fetch, and the collection vanishes from the device's listing on its very next request (no restart — viewers resolve per request)
 
 ### Requirement: Scan triggering from the admin panel
 
@@ -821,14 +836,33 @@ zero-item collections) and a body keyed by the library's `module_id`:
   one, over the placeholder fallback, the served `display_name` as its title,
   and ONE muted dot-separated meta line from the parsed facts (resolution ·
   duration — the season/episode token is never rendered as a chip, the
-  display name already carries it);
+  display name already carries it). A folder chip row from
+  `GET /api/v1/libraries/{id}/folders?depth=2` sits above the grid (the
+  photos lane's mount at depth 2): a chip pick is SERVER-side — `path_prefix`
+  on the paged listing, never a client-side post-filter — and composes
+  CONJUNCTIVELY with the facet chips (both ride the one request), a pick
+  restarting the page at offset 0. The facet chips re-scope to the picked
+  folder: the facets query carries the active folder — a named folder as
+  `path_prefix`, the top-level chip as `top_level=true`, no folder sending
+  neither param (the folders read's ride-only-when-set idiom) — and folds it
+  into its cache key, so a folder pick fetches folder-scoped counts, All
+  restores the library-wide read, and a chip that would empty the folder
+  grid never renders (the served counts omit it); the serial body keeps
+  its library-wide facets (no folder lane mounts there) and the photos
+  body mounts no facet lane;
 - `image` (photos) — a subfolder chip row from
-  `GET /api/v1/libraries/{id}/folders` (client-side filtering) above a masonry
+  `GET /api/v1/libraries/{id}/folders?depth=2` (the movies lane's depth:
+  server-side filtering — `path_prefix` for a named folder, `top_level` for
+  root files — riding the paged listing; second-level prefixes serve as
+  chips, the store's shallow-file rule keeping loose files under their folder
+  entry and top-level files under the `""` entry) sits above a masonry
   grid of item tiles with capture-date footers; each tile renders the item's
   media from the media endpoint — thumb variant when the document carries the
   frame-grabber fact, else the original — over the ratio-correct placeholder
   fallback; a tile renders NO filename row and NO title row (the thumbnail is
-  the photo's identity);
+  the photo's identity). The chip row renders in EVERY body state — loading,
+  error, empty, and grid — the controls driving the listing's query never
+  unmount behind the refetch they triggered (the movies lane's law);
 - `serial` — a series grid from `GET /api/v1/series?library={id}` (the
   serials-library surface) whose cards open the series' episode flow; episode
   cards render the episode's frame-grabber thumbnail when the document carries
@@ -861,6 +895,16 @@ set -e
 cd web && npx vitest run src/pages/collections/Collection.test.tsx
 ```
 <!-- /wf:probe -->
+
+#### Scenario: Movies folder chips filter server-side and compose with facets
+
+- **WHEN** the operator opens a movies collection, picks a folder chip, then picks a facet chip
+- **THEN** one `/items` request carries both `path_prefix` and the facet param and the page restarts at offset 0, a folder chip picked alone pages exactly that folder — the chip's count is the stream's total — and no filter ever post-filters the page client-side
+
+#### Scenario: Facet chips re-scope to the picked folder
+
+- **WHEN** the operator opens a movies collection, picks a folder chip, and the facets read for that folder arrives
+- **THEN** the facets request carried the folder's filter (`path_prefix` for a named folder, `top_level=true` for the top-level chip, neither for All), the rendered chip counts are the folder-scoped ones, picking a facet chip still rides the ONE `/items` request beside the folder param, and All restores the library-wide chips
 
 #### Scenario: Photo tiles render no filename row
 
@@ -901,7 +945,7 @@ cd web && npx vitest run src/pages/collections/Collection.test.tsx
 #### Scenario: Photos collection page with subfolder chips
 
 - **WHEN** the operator opens a photos collection and picks a subfolder chip
-- **THEN** the masonry grid filters to that folder client-side and the chip row renders from `GET /api/v1/libraries/{id}/folders`
+- **THEN** the paged masonry listing carries the folder server-side — `path_prefix` for a named folder, `top_level` for root files — at offset 0 with no client-side post-filter, and the chip row renders from `GET /api/v1/libraries/{id}/folders?depth=2`
 
 <!-- wf:probe id=b44fac0b43f4f086 -->
 ```bash
@@ -910,6 +954,11 @@ grep -q 'folders' web/src/pages/collections/Collection.tsx
 grep -q 'masonry' web/src/pages/collections/Collection.tsx
 ```
 <!-- /wf:probe -->
+
+#### Scenario: Photos chip row persists across body states
+
+- **WHEN** the photos listing moves through its loading, error, empty, and grid states — the initial fetch, a failed fetch, a folder filter with no matches
+- **THEN** the subfolder chip row renders in every one of them — the controls driving the query never unmount behind the refetch they triggered
 
 #### Scenario: Serial collection page lists series
 

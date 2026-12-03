@@ -13,17 +13,19 @@ import (
 	"github.com/mellifera/mellifera/internal/access"
 )
 
-// TestLedgerReadsViewerScoped pins 5.2's ledger-READ contract (l6-accounts
-// D7, the ledger-read scoping law of ledgerSlotWhere): a USER-scope viewer's
+// TestLedgerReadsViewerScoped pins the ledger-read scoping law of
+// ledgerSlotWhere: a USER-scope viewer's
 // reads surface ONLY (v.UserID, visible-library) rows — the own-slot conjunct
 // (user B's row on the same shared item never leaks into A's window) AND the
 // visibility conjunct (a row whose item sits in a no-longer-granted library
 // never leaks existence — the revoked-grant case; own slot alone is not
 // enough, proven by the empty-grant user) — while the SEE-ALL viewers
-// (System/Admin/LegacyDevice) keep the pre-5.2 all-slot, all-library read:
-// their UserID-0 legacy slot stays byte-identical (the runtime-legacy law).
+// (System/Admin) keep the all-slot, all-library read that preceded the
+// set-valued flip. The device
+// scope is NOT see-all (the legacy-device clause resolves a set): its
+// slot-0 own-slot posture is TestDeviceLedgerSlotZero's contract below.
 //
-// Rows land through the 5.1 write paths (PutProgress/InsertWatched with the
+// Rows land through the per-user write paths (PutProgress/InsertWatched with the
 // per-user viewers) except the revoked-grant rows, which only direct SQL can
 // produce (a write whose grant was later revoked — the store's write paths
 // refuse hidden items).
@@ -36,7 +38,7 @@ func TestLedgerReadsViewerScoped(t *testing.T) {
 	vB := access.User(2, []int64{seed.libA}, nil)
 
 	// Progress: A and B each hold an independent row on the SAME granted item
-	// (the 5.1 write contract); A additionally holds a revoked-grant row on
+	// (the per-user write contract); A additionally holds a revoked-grant row on
 	// the now-hidden library.
 	if _, err := s.PutProgress(ctx, grantedID, 60, vA); err != nil {
 		t.Fatalf("PutProgress(user A): %v", err)
@@ -195,7 +197,7 @@ func TestLedgerReadsViewerScoped(t *testing.T) {
 
 	t.Run("see_all_viewers_read_all_slots", func(t *testing.T) {
 		for name, v := range map[string]access.Viewer{
-			"system": access.System(), "admin": access.Admin(), "legacy": access.LegacyDevice(),
+			"system": access.System(), "admin": access.Admin(),
 		} {
 			all, err := s.ListProgressAll(ctx, v)
 			if err != nil {
@@ -217,7 +219,7 @@ func TestLedgerReadsViewerScoped(t *testing.T) {
 			}
 			// Three ROWS — the shared item appears once per slot (A's and B's);
 			// set-folders downstream (watchedSet) absorb the duplicate, the
-			// pre-5.2 ambiguity System callers already tolerate.
+			// all-slot ambiguity System callers already tolerate.
 			if len(watched) != 3 {
 				t.Fatalf("ListWatched(%s) = %v, want 3 rows (A's + B's + the revoked-grant row)", name, watched)
 			}
@@ -228,8 +230,123 @@ func TestLedgerReadsViewerScoped(t *testing.T) {
 	})
 }
 
-// TestLedgerLearningStaysSystem pins the learning invariant (l6-accounts D7,
-// 5.2): ListUnappliedWatched and ApplyTagWeights carry NO viewer — the recs
+// TestDeviceLedgerSlotZero pins the ledger-slot alignment (the
+// visibility-floor design): the unbound device's viewer is the NON-Admin slot-0 scope
+// over its resolved set, so ledgerSlotWhere narrows every device ledger read
+// to user_id = 0 — the device reads ONLY its own rows even on an item other
+// users have rowed (their slots never bleed in), its writes stamp slot 0,
+// its set bounds which items surface at all, and an empty resolved set reads
+// empty (fail closed). Before the alignment the device viewer was Admin:true
+// and read ALL slots on multi-user servers; this test is the narrowing's
+// regression pin.
+func TestDeviceLedgerSlotZero(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	seed := seedViewerWorld(t, s)
+	grantedID := "Show.A/ep1.mkv"
+	legacy := access.LegacyDevice([]int64{seed.libA, seed.libB})
+	vA := access.User(1, []int64{seed.libA}, nil)
+
+	// User A and the device each hold a row on the SAME granted item: the
+	// device's write stamps slot 0 (PutProgress upserts into v.UserID), A's
+	// sits in slot 1.
+	if _, err := s.PutProgress(ctx, grantedID, 90, vA); err != nil {
+		t.Fatalf("PutProgress(user A): %v", err)
+	}
+	if _, err := s.PutProgress(ctx, grantedID, 30, legacy); err != nil {
+		t.Fatalf("PutProgress(device): %v", err)
+	}
+
+	t.Run("get_and_list_surface_only_slot_zero", func(t *testing.T) {
+		got, err := s.GetProgress(ctx, grantedID, legacy)
+		if err != nil {
+			t.Fatalf("GetProgress(device): %v", err)
+		}
+		if got.PositionSeconds != 30 || got.UserID != 0 {
+			t.Fatalf("GetProgress(device) = %+v, want the device's own slot-0 row (position 30)", got)
+		}
+		window, err := s.ListProgress(ctx, 10, legacy)
+		if err != nil {
+			t.Fatalf("ListProgress(device): %v", err)
+		}
+		if len(window) != 1 || window[0].ItemID != grantedID || window[0].PositionSeconds != 30 {
+			t.Fatalf("ListProgress(device) = %+v, want exactly the device's slot-0 row", window)
+		}
+		all, err := s.ListProgressAll(ctx, legacy)
+		if err != nil {
+			t.Fatalf("ListProgressAll(device): %v", err)
+		}
+		if len(all) != 1 || all[0].UserID != 0 {
+			t.Fatalf("ListProgressAll(device) = %+v, want exactly the one slot-0 row", all)
+		}
+		// The mirrored user read stays own-slot: A never sees the device's row.
+		gotA, err := s.GetProgress(ctx, grantedID, vA)
+		if err != nil {
+			t.Fatalf("GetProgress(user A): %v", err)
+		}
+		if gotA.PositionSeconds != 90 {
+			t.Fatalf("GetProgress(user A) = %d, want 90 (slot isolation both ways)", gotA.PositionSeconds)
+		}
+	})
+
+	t.Run("watched_same_slot_law", func(t *testing.T) {
+		t0 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+		t1 := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+		if err := s.InsertWatched(ctx, grantedID, seed.libA, "", t0, vA); err != nil {
+			t.Fatalf("InsertWatched(user A): %v", err)
+		}
+		if err := s.InsertWatched(ctx, grantedID, seed.libA, "", t1, legacy); err != nil {
+			t.Fatalf("InsertWatched(device): %v", err)
+		}
+		got, err := s.ListWatched(ctx, legacy)
+		if err != nil {
+			t.Fatalf("ListWatched(device): %v", err)
+		}
+		if len(got) != 1 || got[0] != grantedID {
+			t.Fatalf("ListWatched(device) = %v, want [%s] (slot 0 only — A's row never bleeds in)", got, grantedID)
+		}
+	})
+
+	t.Run("resolved_set_bounds_the_reads", func(t *testing.T) {
+		// A device whose resolved set carries only libA: the hidden-library
+		// item is invisible to its ledger reads even though a slot-0 row
+		// exists there (direct-seeded — slot alone is not enough, both
+		// conjuncts apply).
+		if _, err := s.db.ExecContext(ctx,
+			"INSERT INTO playback_progress (user_id, item_id, position_seconds, updated_at) VALUES (0, ?, 40, ?)",
+			"Show.B/ep1.mkv", "2026-02-01T00:00:00Z"); err != nil {
+			t.Fatalf("seed hidden slot-0 row: %v", err)
+		}
+		narrow := access.LegacyDevice([]int64{seed.libA})
+		if _, err := s.GetProgress(ctx, "Show.B/ep1.mkv", narrow); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("GetProgress(hidden, device) = %v, want wrapped sql.ErrNoRows (set + slot)", err)
+		}
+		all, err := s.ListProgressAll(ctx, narrow)
+		if err != nil {
+			t.Fatalf("ListProgressAll(device): %v", err)
+		}
+		if len(all) != 1 {
+			t.Fatalf("ListProgressAll(device) = %d rows, want 1 (the hidden-library slot-0 row stays out)", len(all))
+		}
+	})
+
+	t.Run("empty_resolved_set_fails_closed", func(t *testing.T) {
+		empty := access.LegacyDevice(nil)
+		got, err := s.ListProgress(ctx, 10, empty)
+		if err != nil {
+			t.Fatalf("ListProgress(empty device): %v", err)
+		}
+		if got == nil || len(got) != 0 {
+			t.Fatalf("ListProgress(empty device) = %#v, want non-nil empty", got)
+		}
+		if _, err := s.GetProgress(ctx, grantedID, empty); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("GetProgress(empty device) = %v, want wrapped sql.ErrNoRows", err)
+		}
+	})
+}
+
+// TestLedgerLearningStaysSystem pins the learning invariant (the tag-learning
+// law): ListUnappliedWatched and ApplyTagWeights carry NO viewer — the recs
 // tag-learning reads and stamps are GLOBAL by design, spanning every user's
 // ledger slot and every library, so the janitor's learning loop sees each
 // user's completions exactly once regardless of who completed them. A

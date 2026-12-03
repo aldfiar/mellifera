@@ -133,10 +133,10 @@ data class BrowseState(
      */
     val facets: List<FacetDto> = emptyList(),
     /**
-     * The active facet conjuncts (task 10.1), facet key → picked value —
-     * ONE conjunct value per key (genre/kind/status), AND across keys,
-     * riding /series' query ([loadSerialGrid]). A key's absence IS its
-     * cleared state ([toggleFacet] is the only writer).
+     * The active facet conjuncts, SERVED param → picked value — ONE
+     * conjunct value per param, AND across params, riding /series' query
+     * whole ([loadSerialGrid]). A param's absence IS its cleared state
+     * ([toggleFacet] is the only writer).
      */
     val facetSelection: Map<String, String> = emptyMap(),
     /** The paged stream's current offset. */
@@ -425,13 +425,16 @@ class BrowseFlow(
     }
 
     /**
-     * The serial grid's rows (task 10.1): /series with the ACTIVE facet
-     * conjuncts riding the query — ONE value per key, AND across keys (the
-     * server intersects the id-sets); an absent key stays off the wire.
+     * The serial grid's rows: /series with the ACTIVE facet conjuncts —
+     * the selection map rides the query WHOLE (the map IS the param→value
+     * query, the served-param law), so a param the server declares but the
+     * client never names still filters. ONE conjunct per param, AND across
+     * params (the server intersects the id-sets); [toggleFacet] is the
+     * only writer of the param-keyed map, an absent param stays off the
+     * wire.
      */
     private suspend fun loadSerialGrid(libraryId: Long): List<SeriesDto> {
-        val selection = _state.value.facetSelection
-        return apiFor().series(libraryId, selection["genre"], selection["kind"], selection["status"]).items
+        return apiFor().series(libraryId, _state.value.facetSelection).items
     }
 
     /**

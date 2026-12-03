@@ -310,7 +310,8 @@ func pad2(v *int64) string {
 // to, rendered through the active element template — then the config-driven
 // title walk over the item's OWN document namespaces (the same SourceTitle
 // walk the series chain uses — plugin-title-enrichment), then the document's
-// _view.title.value verbatim, then "". The walk leg is the floor for EVERY
+// _view.title.value verbatim, then the relative path's last file segment
+// (pathless items keep ""). The walk leg is the floor for EVERY
 // failed item composition, not just films: a film (no series row, no episode
 // facts), a missing template, an unresolved series, or a tombstoned series
 // all reach it before the _view floor. Every floor leg is honest — the
@@ -329,7 +330,11 @@ func (n Namer) ItemName(it store.Item, override string) string {
 	if title := n.SourceTitle(doc); title != "" {
 		return title
 	}
-	return viewTitle(doc)
+	if title := viewTitle(doc); title != "" {
+		return title
+	}
+	// lastSegment("") is "" — a pathless item keeps the empty floor.
+	return lastSegment(it.RelativePath)
 }
 
 // ElementName resolves the composed element name from a parsed item document:

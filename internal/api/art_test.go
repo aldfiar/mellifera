@@ -1201,3 +1201,54 @@ func TestArtworkMuteFloorsPerViewer(t *testing.T) {
 		t.Fatalf("clean fallback episode artwork = %q, want the inherited proxy URL %q", got, onlyProxy)
 	}
 }
+
+// TestArtworkThumbFloor pins the card law's thumbnail leg: a poster-less
+// item previews its own frame-grabber grab (the client-side thumb variant
+// URL), a poster beats the thumbnail, and a row with neither (and no owning
+// series) stays honestly absent.
+func TestArtworkThumbFloor(t *testing.T) {
+	ctx := context.Background()
+	st := openAPIStore(t)
+	svc := art.NewService(st, t.TempDir())
+
+	lib, err := st.CreateLibrary(ctx, "tv", "/media/thumbs", "Thumbs")
+	if err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	put := func(t *testing.T, id string, doc json.RawMessage) {
+		t.Helper()
+		if err := st.PutItem(ctx, store.Item{
+			ID: id, ModuleID: "tv", LibraryID: lib, FileID: id, RelativePath: id + ".mp4",
+			MediaType: "tv", Document: doc, SchemaVersion: 1,
+		}); err != nil {
+			t.Fatalf("PutItem %s: %v", id, err)
+		}
+	}
+	put(t, "itm_thumbonly", json.RawMessage(`{"sources":{"frame-grabber":{"thumbnail_path":"/media/f.jpg"}}}`))
+	put(t, "itm_both", json.RawMessage(`{"sources":{"shikimori":{"poster":"http://up.example/real.jpg"},"frame-grabber":{"thumbnail_path":"/media/f.jpg"}}}`))
+	put(t, "itm_bare", json.RawMessage(`{"sources":{"jav-parser":{"title":"T"}}}`))
+
+	app := newArtTestApp(t, st, svc, []titleSourceBinding{{ID: "shikimori", Enabled: true}})
+	resp := doRequest(t, app.handler, http.MethodGet, "/api/v1/items?library="+strconv.FormatInt(lib, 10), "", adminToken)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var got itemsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode item list: %v", err)
+	}
+	byID := make(map[string]string, len(got.Items))
+	for _, it := range got.Items {
+		byID[it.ID] = it.Artwork
+	}
+	if art := byID["itm_thumbonly"]; art != itemThumbPath("itm_thumbonly") {
+		t.Fatalf("thumb-only artwork = %q, want the client-side thumb URL %q", art, itemThumbPath("itm_thumbonly"))
+	}
+	if art := byID["itm_both"]; art == itemThumbPath("itm_both") || art == "" {
+		t.Fatalf("poster+thumb artwork = %q, want the poster leg to win", art)
+	}
+	if art := byID["itm_bare"]; art != "" {
+		t.Fatalf("bare artwork = %q, want the field omitted (absence stays honest)", art)
+	}
+}

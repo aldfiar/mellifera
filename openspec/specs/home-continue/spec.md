@@ -30,7 +30,9 @@ visibility-conjunct: progress rows for libraries outside the caller's visible
 set SHALL NOT leak existence through the rail (the recommendation-sorting
 visibility mandate, carried onto this route), and names SHALL mute through
 the caller's `ChainMutes` exactly as every other browse-group route mutes
-them. The index behind the route stays shared/full (`access.System()` at
+them. The visible set excludes restricted libraries for every non-admin
+principal (the floor) — the rail omits their rows by the same serve-time
+filter. The index behind the route stays shared/full (`access.System()` at
 rebuild) — the scoping is serve-side only.
 
 #### Scenario: One request replaces the fan-out
@@ -58,6 +60,11 @@ rebuild) — the scoping is serve-side only.
 - **THEN** the served rail carries no rows from it — no ids, no names, no
   counts — while the same request from a viewer holding the grant serves
   them
+
+#### Scenario: A restricted library's rows never leak through the rail
+
+- **WHEN** a viewer holds started progress inside a library that flips restricted and calls `GET /api/v1/home`
+- **THEN** the served rail carries no rows from it — no ids, no names, no counts — while the same request from the admin token serves them; the index behind the route stays shared and full
 
 ### Requirement: Next-episode pick contract
 
