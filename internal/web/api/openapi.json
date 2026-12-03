@@ -3163,6 +3163,18 @@
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "folder prefix filter — restrict counts to rows under this folder (leading/trailing slashes trimmed, '.'/'..' segments rejected)",
+                        "name": "path_prefix",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "restrict counts to top-level rows (conflicts with path_prefix)",
+                        "name": "top_level",
+                        "in": "query"
                     }
                 ],
                 "responses": {

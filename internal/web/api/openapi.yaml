@@ -3274,6 +3274,15 @@ paths:
         name: id
         required: true
         type: integer
+      - description: folder prefix filter — restrict counts to rows under this folder
+          (leading/trailing slashes trimmed, '.'/'..' segments rejected)
+        in: query
+        name: path_prefix
+        type: string
+      - description: restrict counts to top-level rows (conflicts with path_prefix)
+        in: query
+        name: top_level
+        type: boolean
       responses:
         "200":
           description: OK
