@@ -1,0 +1,5 @@
+schema: lite
+created: 2026-12-04
+goal: "Land the designed kinopoisk enrichment slice: the plugins/kinopoisk
+  MetadataSource mirroring tmdb, loaded through the external-plugin declaration,
+  feeding RU titles, ratings, cast and per-episode titles"
