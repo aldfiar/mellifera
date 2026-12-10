@@ -846,3 +846,46 @@ func TestUrgentLaneWakesIdleWorker(t *testing.T) {
 		t.Fatalf("seam calls = %v, want [i_urgent]", calls)
 	}
 }
+
+// TestLeaseDropBalancesPending pins the stats law on the held-lease drop,
+// both drivers: the send side counts an accepted task pending, so a dispatch
+// dropped at the held lease must hand that count back — Stats returns to its
+// baseline, and the pack seam never runs for a dropped front.
+func TestLeaseDropBalancesPending(t *testing.T) {
+	ctx := context.Background()
+	s, reg := queueTestStore(t)
+	libID, _ := s.CreateLibrary(ctx, "tv", filepath.Join(t.TempDir(), "lib"), "TV")
+	streamsItem(t, s, libID, "i_drop_held")
+	rec := &packRecord{}
+	q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{}, nil)}, QueueConfig{})
+
+	if got := q.Stats(); got.Pending != 0 || got.InFlight != 0 {
+		t.Fatalf("baseline stats = %+v, want zeros", got)
+	}
+
+	// The streams driver: the lane send carried +1 pending; the held pack
+	// lease drops the drain, and the drop must reverse the count.
+	if !q.leases.acquire("i_drop_held", streamsOwner, q.cfg.LeaseTTL) {
+		t.Fatal("blocker failed to acquire the streams lease")
+	}
+	q.statPending.Add(1) // enqueueStreamsTask's send-side increment
+	q.workStreams(ctx, "i_drop_held", false)
+	if st := q.Stats(); st.Pending != 0 || st.InFlight != 0 {
+		t.Fatalf("stats after the held-lease streams drop = %+v, want baseline", st)
+	}
+	q.leases.release("i_drop_held")
+
+	// The metadata driver: the same law — feed's send carried +1 pending;
+	// the held row lease drops the dispatch, and the drop reverses it.
+	if !q.leases.acquire("i_drop_held", "queue", q.cfg.LeaseTTL) {
+		t.Fatal("blocker failed to acquire the row lease")
+	}
+	q.statPending.Add(1) // feed's send-side increment
+	q.workItem(ctx, "i_drop_held")
+	if st := q.Stats(); st.Pending != 0 || st.InFlight != 0 {
+		t.Fatalf("stats after the held-lease metadata drop = %+v, want baseline", st)
+	}
+	if n := atomic.LoadInt32(&rec.calls); n != 0 {
+		t.Fatalf("PackItem ran %d times for dropped fronts, want 0", n)
+	}
+}

@@ -38,7 +38,9 @@
 // legacy-repack paths serve complete + stale-master items BY DESIGN) — a
 // worker routes it to the lane driver, and the driver runs the
 // Deps.PackItem seam — wired flat in cmd/mellifera to the stream package, so
-// enrich never imports stream (Interface 2). The lane holds the item's lease
+// enrich never imports stream (Interface 2). A dispatch whose item's lease is
+// already held is dropped at the driver, its pending count reversed with it
+// (Stats stays balanced over the drop path). The lane holds the item's lease
 // for the run and RENEWS it while a long pack proceeds; it persists by
 // replacing ONLY the document's `streams` namespace through its own path
 // (fresh row reload immediately before the writeMu-guarded write); a terminal

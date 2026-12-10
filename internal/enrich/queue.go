@@ -706,14 +706,21 @@ func (q *Queue) itemExtras(ctx context.Context, itemID string) []string {
 }
 
 // workItem is the per-row worker driver: claim the row's lease, drive its
-// pending queueable sources serially, advance the lifecycle, and persist. Soft-
-// fail: a source failure / unavailable / namespace violation is recorded and the
+// pending queueable sources serially, advance the lifecycle, and persist. A
+// row whose lease is already held is dropped before any of that, the
+// dispatch's send-time pending count reversed at the drop — a drop never
+// moves Stats off baseline.
+// Soft-fail: a source failure / unavailable / namespace violation is recorded and the
 // row advances to its furthest-valid state; only ctx.Done() hard-aborts (-> failed).
 // Serialize-within-row: the lease blocks any second worker for this row (S4) —
 // a series and its episodes never serialize against each other (distinct ids).
 func (q *Queue) workItem(ctx context.Context, rowID string) {
 	if !q.leases.acquire(rowID, "queue", q.cfg.LeaseTTL) {
-		return // live lease held -> another worker owns this row
+		// Live lease held -> another worker owns this row. The drop is the
+		// one return before the pending decrement below, so it reverses the
+		// send-time increment itself — the counter never leaks.
+		q.statPending.Add(-1)
+		return
 	}
 	defer q.leases.release(rowID)
 	done := make(chan struct{})

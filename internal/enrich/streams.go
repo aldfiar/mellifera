@@ -33,9 +33,12 @@ const streamsOwner = "streams"
 // enqueueStreamsTask is the EnqueuePack* family's shared body: the sendMu-
 // serialized, never-blocking lane send — error when the queue is not running
 // or the lane is momentarily full, never a spill across lanes (honest
-// backpressure). force marks an EXPLICIT repack: the drained streams task
-// skips the duplicate-front absorption (workStreams) — the absorbing pair
-// (EnqueuePack / EnqueuePackUrgent) and the forced pair differ only here.
+// backpressure). An accepted send carries the task's pending increment; the
+// lane driver owns it from there (it spends it on the run or hands it back
+// at the held-lease drop). force marks an EXPLICIT repack: the drained
+// streams task skips the duplicate-front absorption (workStreams) — the
+// absorbing pair (EnqueuePack / EnqueuePackUrgent) and the forced pair
+// differ only here.
 func (q *Queue) enqueueStreamsTask(itemID string, lane chan laneTask, force bool, fullErr string) error {
 	q.sendMu.Lock()
 	defer q.sendMu.Unlock()
@@ -59,8 +62,9 @@ func (q *Queue) enqueueStreamsTask(itemID string, lane chan laneTask, force bool
 // build; an explicit repack must ride EnqueuePackRepack. It returns an error
 // when the queue is not running or its buffer is momentarily full; a job
 // whose item's lease is already held is dropped by the driver (the in-flight
-// run owns the item). The channel send is serialized against Stop's close by
-// sendMu.
+// run owns the item), the driver reversing the job's pending count at the
+// drop so Stats stays balanced over the drop path. The channel send is
+// serialized against Stop's close by sendMu.
 func (q *Queue) EnqueuePack(itemID string) error {
 	return q.enqueueStreamsTask(itemID, q.work, false, "enrich: queue buffer full")
 }
@@ -79,8 +83,10 @@ func (q *Queue) EnqueuePackRepack(itemID string) error {
 // and workers take urgent tasks before the shared buffer, so a play's pack
 // never queues behind background work. Absorbing like EnqueuePack — a
 // duplicate front of a complete/partial item is dropped at drain time; an
-// explicit repack rides EnqueuePackUrgentRepack. Capacity is the locked
-// urgentCapacity — no env knob; only the play closures belong in this lane.
+// explicit repack rides EnqueuePackUrgentRepack. The held-lease drop behaves
+// as EnqueuePack's (the driver reverses the job's pending count at the drop).
+// Capacity is the locked urgentCapacity — no env knob; only the play closures
+// belong in this lane.
 func (q *Queue) EnqueuePackUrgent(itemID string) error {
 	return q.enqueueStreamsTask(itemID, q.urgent, false, "enrich: urgent lane full")
 }
@@ -113,7 +119,10 @@ type laneTask struct {
 // an explicit repack (force), a fresh doc whose streams state is already
 // complete or partial returns BEFORE PackItem — no second build; the
 // counters balance through the defers and the renewal goroutine's done
-// closes on return. Terminal failure records a pack_failed ledger row
+// closes on return. The one earlier return — the held-lease drop — sits
+// before the pending decrement, so it reverses its enqueue-time increment
+// itself; a drop never moves Stats off baseline. Terminal failure records a
+// pack_failed ledger row
 // under __streams__ (flat 30-day cooldown); a refusal.PolicyRefusal — the
 // gate closed after enqueue, playback-capability-gate D4 — branches BEFORE
 // the ledger: the failed state persists with the gate token, no row, so a
@@ -125,7 +134,11 @@ func (q *Queue) workStreams(ctx context.Context, itemID string, force bool) {
 		return // lane not armed; nothing to do
 	}
 	if !q.leases.acquire(itemID, streamsOwner, q.cfg.LeaseTTL) {
-		return // live lease held -> the in-flight run owns this item
+		// Live lease held -> the in-flight run owns this item. The drop is
+		// the one return before the pending decrement below, so it reverses
+		// the enqueue-time increment itself — the counter never leaks.
+		q.statPending.Add(-1)
+		return
 	}
 	defer q.leases.release(itemID)
 	done := make(chan struct{})
