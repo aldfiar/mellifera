@@ -18,17 +18,17 @@ import (
 	"github.com/mellifera/mellifera/internal/stream"
 )
 
-// Payload-law decision tests (capability-driven-serving D4): the four laws
+// Payload-law decision tests: the four laws
 // the closures must hold, walked over the real composition seams — the play
 // closure judges the payload ONCE from the request's caps and carries the bit
 // onto every enqueue it makes (remux default; transcode only when the
 // declaration is present, lacks hevc, the pack codecs name hevc, and the
 // knob is on); the sweep and the frontier pass the remux default
-// unconditionally (they never encode, AC-3); and the whole caps surface is
+// unconditionally (they never encode); and the whole caps surface is
 // monotone and read-side — no declaration downgrades a shipped answer and no
-// closure call writes the stored document (AC-8). The fixtures and recorders
-// are playback_gate_test.go's and suppression_test.go's — the same shapes the
-// 5.2 closure work was gated on.
+// closure call writes the stored document. The fixtures and recorders
+// are playback_gate_test.go's and suppression_test.go's — the same shapes
+// the closures under test use.
 
 // plFfNative is the native-mp4 ffprobe fixture: an h264/aac MP4 the direct
 // floor serves without a disclaimer — the monotone walk's clean-answer anchor.
@@ -164,7 +164,8 @@ func TestPayloadLawTranscodeOnBlindPlay(t *testing.T) {
 	})
 }
 
-// TestPayloadLawFrontierAndSweepNeverEncode pins AC-3: the composition's
+// TestPayloadLawFrontierAndSweepNeverEncode pins the never-encode law: the
+// composition's
 // sweep closure enqueues the remux payload UNCONDITIONALLY — the frontier's
 // packaging jobs and the integrity sweep's broken-build re-fronts carry
 // transcode=false through their seams even with the opt-in gate wide open on
@@ -214,10 +215,10 @@ func TestPayloadLawFrontierAndSweepNeverEncode(t *testing.T) {
 	sweep(ctx)
 
 	if len(*obsF) != 1 || (*obsF)[0].id != "it_pilot" || (*obsF)[0].transcode {
-		t.Fatalf("frontier enqueued = %v, want exactly it_pilot with the remux payload — the frontier never encodes, AC-3", *obsF)
+		t.Fatalf("frontier enqueued = %v, want exactly it_pilot with the remux payload — the frontier never encodes", *obsF)
 	}
 	if len(*obsR) != 1 || (*obsR)[0].id != "it_broken" || (*obsR)[0].transcode {
-		t.Fatalf("integrity enqueued = %v, want exactly it_broken with the remux payload — the sweep never encodes, AC-3", *obsR)
+		t.Fatalf("integrity enqueued = %v, want exactly it_broken with the remux payload — the sweep never encodes", *obsR)
 	}
 }
 
@@ -254,7 +255,7 @@ func plRank(pb api.Playback) int {
 }
 
 // TestPayloadLawMonotone walks the caps matrix through the closures and pins
-// the two laws that survive every input (AC-8): no declaration ever
+// the two laws that survive every input: no declaration ever
 // DOWNAGES a shipped answer — the descriptor's rank never drops below the
 // caps-absent answer for the same knobs, a clean answer never gains a
 // disclaimer, the direct answer always carries the floor's original URL and

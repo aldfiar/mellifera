@@ -8,8 +8,9 @@ import org.junit.Test
 /**
  * The decoder facts → caps token string table: every declared codec family
  * renders, containers follow the progressive-extractor law, the limits
- * carry the hevc rows' binding minimum, unknown mimes are omitted, and the
- * serialization is stable across calls.
+ * carry the hevc rows' binding minimum, profile entries never ride the
+ * wire, unknown mimes are omitted, and the serialization is stable across
+ * calls.
  */
 class CapabilityTokensTest {
 
@@ -58,12 +59,14 @@ class CapabilityTokensTest {
 
     @Test
     fun every_declared_family_is_present() {
+        // The exact string a real device sends: numeric profile entries
+        // (2/1, 4/4 on the hevc rows) never fold-match the server's named
+        // ffprobe profile facts, so they stay off the wire entirely.
         assertEquals(
             "mp4,matroska,webm," +
                 "h264,hevc,vp8,vp9,av1," +
                 "aac,mp3,ac3,eac3,flac,opus,vorbis,dts,truehd," +
-                "max-width=1920,max-height=1080," +
-                "profiles=2/1,profiles=4/4",
+                "max-width=1920,max-height=1080",
             capsTokens(full),
         )
     }
@@ -79,18 +82,17 @@ class CapabilityTokensTest {
         assertTrue(tokens.contains("max-height=1080"))
         assertFalse(tokens.contains("max-width=3840"))
 
-        // Profiles come from the hevc rows' entries only, deduplicated in
-        // first-seen order — the avc row's 66/30 stays off the wire.
-        assertTrue(tokens.contains("profiles=2/1"))
-        assertTrue(tokens.contains("profiles=4/4"))
-        assertFalse(tokens.contains("profiles=66/30"))
+        // Declaring the numeric profile constants would false-veto the
+        // direct lane on profile-fact items — no profiles token is ever
+        // emitted, whatever the rows carry.
+        assertFalse(tokens.contains("profiles="))
     }
 
     @Test
     fun webm_requires_a_vp8_or_vp9_decoder_row() {
         val without = capsTokens(full.copy(decoders = full.decoders.filter { it.mime != "video/x-vnd.on2.vp8" && it.mime != "video/x-vnd.on2.vp9" }))
         assertEquals(
-            "mp4,matroska,h264,hevc,av1,aac,mp3,ac3,eac3,flac,opus,vorbis,dts,truehd,max-width=1920,max-height=1080,profiles=2/1,profiles=4/4",
+            "mp4,matroska,h264,hevc,av1,aac,mp3,ac3,eac3,flac,opus,vorbis,dts,truehd,max-width=1920,max-height=1080",
             without,
         )
 

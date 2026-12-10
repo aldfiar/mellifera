@@ -10,7 +10,7 @@ import (
 )
 
 // TestCapsFloorMonotone is the caps rule's pinned property
-// (capability-driven-serving D2) over the honesty fixtures
+// over the honesty fixtures
 // (describe_honesty_test.go): for EVERY item and EVERY caps input, the
 // descriptor never downgrades the shipped answer — a playable floor stays
 // playable, a clean answer never gains a disclaimer, the direct floor's

@@ -31,8 +31,8 @@ import (
 // ahead of the buffered backlog's head (the worker's non-blocking urgent
 // receive before the shared range). No prod behavior changes beyond the lane
 // choice: the drop-on-full contract, the deferred-enqueue WARN fallback, and
-// every signature are untouched. The payload cases (capability-driven-serving
-// 5.2, D4): the play closure's payload law rides the same preferred lane — a
+// every signature are untouched. The payload cases: the play closure's
+// payload law rides the same preferred lane — a
 // ratchet-triggering play delivers the transcode payload into PackItem while
 // the caps-absent plays stay remux.
 func TestPlayUsesUrgentLane(t *testing.T) {
@@ -127,7 +127,7 @@ func TestPlayUsesUrgentLane(t *testing.T) {
 	// The composition wiring itself: the Deps.Play closure (newPlayClosure
 	// over EnqueuePackUrgentRepack, exactly what main.go passes) enqueues
 	// through the same preferred lane for both pack decisions. The
-	// capability-driven-serving ratchet rides it too: a hevc-lacking play of
+	// The ratchet rides it too: a hevc-lacking play of
 	// the HEVC item under the enabled knob fronts the transcode payload.
 	play := newPlayClosure(st, q.EnqueuePackUrgentRepack, &stream.Service{}, true, nil)
 	if queued, err := play(ctx, "it_play", nil, false, nil); !queued || err != nil {

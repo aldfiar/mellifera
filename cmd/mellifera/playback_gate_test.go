@@ -102,7 +102,7 @@ func gateStreamsDoc(ff, state, nonce string) map[string]any {
 // state_reason token and enqueues nothing, the same item with the knob on
 // re-enqueues and answers the 202 shape, a gate-open item behaves exactly as
 // before, and nothing-failed still reads (false, nil). A refusal writes no
-// ledger row. The payload cases (capability-driven-serving 5.2, D4): the
+// ledger row. The payload cases: the
 // caller-judged payload law bit rides the retry — false carries the remux
 // default, true enqueues the transcode dispatch without the opt-in knob.
 func TestPlayRetryGate(t *testing.T) {
@@ -191,7 +191,7 @@ func TestPlayRetryGate(t *testing.T) {
 	})
 
 	t.Run("ratchet_retry_enqueues_transcode_without_the_optin_knob", func(t *testing.T) {
-		// capability-driven-serving D4: a ratchet-triggered retry (the caller
+		// A ratchet-triggered retry (the caller
 		// judged the request's caps into transcode=true) proceeds without the
 		// opt-in codec knob — the one packaging path it does not govern —
 		// and carries the transcode payload onto the lane.
@@ -340,7 +340,7 @@ func TestPackItemGateRefusal(t *testing.T) {
 	})
 
 	t.Run("transcode_job_rides_the_transcode_knob", func(t *testing.T) {
-		// capability-driven-serving D4: a transcode-mode job is judged by the
+		// A transcode-mode job is judged by the
 		// transcode knob alone — the opt-in gate is out of the way, so a
 		// ratchet-triggered job packs even where the remux gate is closed.
 		packed = false
@@ -353,7 +353,7 @@ func TestPackItemGateRefusal(t *testing.T) {
 	})
 
 	t.Run("transcode_knob_flip_refuses_before_pack", func(t *testing.T) {
-		// capability-driven-serving D4: the knob flipped off between enqueue
+		// The knob flipped off between enqueue
 		// and build — the transcode job refuses with the policy token, Pack
 		// never runs; the persisted failed state carries the token and no
 		// ledger row (the PolicyRefusal branch is enrich's, tested there).
@@ -383,8 +383,8 @@ func TestPackItemGateRefusal(t *testing.T) {
 // stale item (knob-off HEVC) logs ONE "legacy repack skipped" INFO line
 // naming the item and the token, enqueues nothing, keeps playing its
 // existing build, and writes no ledger row. Both lines hold INV4 (item id
-// and refusal token only). The payload cases (capability-driven-serving 5.2,
-// D4): the payload law's bit rides the stale repack — a ratchet-triggered
+// and refusal token only). The payload cases: the payload law's bit rides
+// the stale repack — a ratchet-triggered
 // play enqueues the transcode dispatch past the closed opt-in gate, and the
 // ratchet makes an unpackaged opt-in item packable.
 func TestPlayLazyRepack(t *testing.T) {
@@ -530,7 +530,7 @@ func TestPlayLazyRepack(t *testing.T) {
 	})
 
 	t.Run("ratchet_stale_repack_enqueues_transcode_past_the_gate", func(t *testing.T) {
-		// capability-driven-serving D4: the payload law's bit rides the stale
+		// The payload law's bit rides the stale
 		// repack — the gate-closed stale item the shipped posture skips
 		// enqueues the transcode dispatch when the triggering request's law
 		// fired, still exactly once.
@@ -552,7 +552,7 @@ func TestPlayLazyRepack(t *testing.T) {
 	})
 
 	t.Run("ratchet_makes_a_gate_closed_item_packable", func(t *testing.T) {
-		// capability-driven-serving D4: the ratchet is the one packaging path
+		// The ratchet is the one packaging path
 		// the opt-in gate does not govern — an unpackaged opt-in item is not
 		// packable to the shipped posture (OnPlay fronts nothing) but the
 		// payload law's bit fronts it with the transcode payload.
@@ -591,7 +591,7 @@ func TestPlayLazyRepack(t *testing.T) {
 // lease-absorbed, never re-enqueued per request; a current (version-carrying)
 // build never enqueues; a gate-closed stale item logs ONE "legacy repack
 // skipped" INFO line naming the item and the token and answers without
-// enqueueing. The payload cases (capability-driven-serving 5.2, D4): a
+// enqueueing. The payload cases: a
 // COMPLETE remux build whose codecs name hevc, requested by a hevc-lacking
 // declared client under the enabled transcode knob, ratchets exactly ONE
 // transcode repack through the same seam — lease-absorbed, the old build
@@ -765,7 +765,7 @@ func TestDescriptorLazyRepack(t *testing.T) {
 	})
 
 	t.Run("complete_hevc_build_ratchets_one_transcode_repack", func(t *testing.T) {
-		// capability-driven-serving D4: a COMPLETE remux build whose codecs
+		// A COMPLETE remux build whose codecs
 		// name hevc to a hevc-lacking declared client under the enabled
 		// transcode knob enqueues exactly one transcode repack through the
 		// forced seam — the opt-in knob is off here, proving the ratchet arm

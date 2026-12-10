@@ -305,7 +305,7 @@ func TestPlaybackVerbs(t *testing.T) {
 		}
 	})
 
-	// The caps axis (capability-driven-serving): the additive caps query
+	// The caps axis: the additive caps query
 	// parameter rides to the closure RAW — absent = nil (the byte-identical
 	// legacy answer's mark), present = the exact comma-split tokens,
 	// unvalidated (even unknown vocabulary tokens pass through; ParseCaps
@@ -382,7 +382,7 @@ func TestPlayGateRefusal(t *testing.T) {
 		}
 	})
 
-	// The caps axis (capability-driven-serving): the play verb carries the
+	// The caps axis: the play verb carries the
 	// additive caps query parameter the same way — absent = nil, present =
 	// the raw comma-split tokens — and neither shape touches the refusal
 	// mapping above.

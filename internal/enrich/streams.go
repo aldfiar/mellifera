@@ -38,8 +38,8 @@ const streamsOwner = "streams"
 // at the held-lease drop). force marks an EXPLICIT repack: the drained
 // streams task skips the duplicate-front absorption (workStreams) — the
 // absorbing pair (EnqueuePack / EnqueuePackUrgent) and the forced pair
-// differ only here. transcode is the payload flag (capability-driven-serving
-// D-2): the requested build mode the drained task hands to the PackItem seam —
+// differ only here. transcode is the payload flag: the requested build mode
+// the drained task hands to the PackItem seam —
 // pure payload that rides the task; the absorption judges the item's state and
 // never reads it.
 func (q *Queue) enqueueStreamsTask(itemID string, lane chan laneTask, force, transcode bool, fullErr string) error {
@@ -67,8 +67,8 @@ func (q *Queue) enqueueStreamsTask(itemID string, lane chan laneTask, force, tra
 // whose item's lease is already held is dropped by the driver (the in-flight
 // run owns the item), the driver reversing the job's pending count at the
 // drop so Stats stays balanced over the drop path. The channel send is
-// serialized against Stop's close by sendMu. transcode is the payload flag
-// (D-2): false = the remux default, true = the transcode build — passed
+// serialized against Stop's close by sendMu. transcode is the payload flag:
+// false = the remux default, true = the transcode build — passed
 // through to the drained task's PackItem call verbatim, never consulted by
 // the absorption.
 func (q *Queue) EnqueuePack(itemID string, transcode bool) error {
@@ -80,7 +80,7 @@ func (q *Queue) EnqueuePack(itemID string, transcode bool) error {
 // legacy re-heal): the forced task skips the drain-time absorption so a
 // complete-state item is rebuilt — that is the repack's point. Every other
 // contract clause is EnqueuePack's exactly; the payload flag rides with the
-// same pass-through law (EnqueuePack D-2).
+// same pass-through law.
 func (q *Queue) EnqueuePackRepack(itemID string, transcode bool) error {
 	return q.enqueueStreamsTask(itemID, q.work, true, transcode, "enrich: queue buffer full")
 }
@@ -93,8 +93,7 @@ func (q *Queue) EnqueuePackRepack(itemID string, transcode bool) error {
 // explicit repack rides EnqueuePackUrgentRepack. The held-lease drop behaves
 // as EnqueuePack's (the driver reverses the job's pending count at the drop).
 // Capacity is the locked urgentCapacity — no env knob; only the play closures
-// belong in this lane. The payload flag rides with the same pass-through law
-// (EnqueuePack D-2).
+// belong in this lane. The payload flag rides with the same pass-through law.
 func (q *Queue) EnqueuePackUrgent(itemID string, transcode bool) error {
 	return q.enqueueStreamsTask(itemID, q.urgent, false, transcode, "enrich: urgent lane full")
 }
@@ -105,7 +104,7 @@ func (q *Queue) EnqueuePackUrgent(itemID string, transcode bool) error {
 // BY DESIGN and must rebuild. Every other contract clause — error when not
 // running or the lane momentarily full, never a blocking send, never a
 // spill into the shared buffer — is EnqueuePackUrgent's exactly. The payload
-// flag rides with the same pass-through law (EnqueuePack D-2).
+// flag rides with the same pass-through law.
 func (q *Queue) EnqueuePackUrgentRepack(itemID string, transcode bool) error {
 	return q.enqueueStreamsTask(itemID, q.urgent, true, transcode, "enrich: urgent lane full")
 }
@@ -114,7 +113,7 @@ func (q *Queue) EnqueuePackUrgentRepack(itemID string, transcode bool) error {
 // value is a metadata task (the pre-lane channel carried bare row ids).
 // force marks an explicit repack (the EnqueuePackRepack family): the drained
 // streams task skips the duplicate-front absorption. transcode is the payload
-// flag (D-2): the build mode the drained task hands to PackItem verbatim —
+// flag: the build mode the drained task hands to PackItem verbatim —
 // the absorption never reads it.
 type laneTask struct {
 	rowID     string
@@ -140,7 +139,7 @@ type laneTask struct {
 // the ledger: the failed state persists with the gate token, no row, so a
 // knob setting never charges the cooldown. Success clears the row
 // (reset-on-success). Metadata completion is untouched either way. transcode
-// is the payload flag (D-2): the requested build mode delivered into the
+// is the payload flag: the requested build mode delivered into the
 // PackItem call verbatim — it changes nothing about the run's lease,
 // absorption, persistence, or ledger posture. A nil PackItem seam disables
 // the lane.

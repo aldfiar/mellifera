@@ -63,7 +63,7 @@ func episodeWatched(doc map[string]any, position float64) bool {
 // mutated in place (the FrontierIn.Watched map the orchestrator consumes as
 // the plain itemID → bool input; its own logic and shapes are unchanged).
 // The ratchet bit rides the remux default (false): the frontier never
-// encodes (capability-driven-serving D4).
+// encodes.
 func projectEpisodes(items []store.Item, cool map[string]time.Time, optInCodecs bool, positions map[string]float64, watched map[string]bool) []orchestrator.Episode {
 	eps := make([]orchestrator.Episode, 0, len(items))
 	for _, it := range items {

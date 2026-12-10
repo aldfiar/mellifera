@@ -63,7 +63,7 @@ const (
 // played item is enqueued into the streams lane exactly when the policy says
 // so, via the PREFERRED lane (eviction D4); the direct floor serves
 // everything else. queued reports the enqueue (202). transcode is the
-// payload law's bit (capability-driven-serving D4) — the triggering
+// payload law's bit — the triggering
 // request's build mode, judged once by the caller from the request's caps
 // and carried onto every enqueue this play makes.
 func packOnPlay(ctx context.Context, st *store.Store, enqueue func(string, bool) error, row store.Item, optInCodecs, transcode bool) (bool, error) {
@@ -91,7 +91,7 @@ func packOnPlay(ctx context.Context, st *store.Store, enqueue func(string, bool)
 // older than pack.MasterRuleVersion enqueues exactly ONE repack through the
 // play's preferred lane (eviction D4). A gate-closed stale item skips with
 // ONE INFO line — the old build keeps serving until the knob opens — unless
-// the payload law fired (transcode true, capability-driven-serving D4): the
+// the payload law fired (transcode true): the
 // ratchet-triggered enqueue proceeds without the opt-in codec knob, the
 // build-time gate re-judging the transcode mode. A current- or
 // FUTURE-version build is not stale (an older constant never re-heals a
@@ -134,8 +134,8 @@ func masterRuleVersion(streams map[string]any) int {
 // retryFailedPack executes the retry decision for POST /play {retry:true}
 // (playback-capability-gate D4): a failed run re-enqueues exactly when the
 // pack gate opens — a knob-off item refuses with its state_reason token —
-// unless the payload law fired (transcode true, capability-driven-serving
-// D4): the ratchet-triggered enqueue proceeds without the opt-in codec knob.
+// unless the payload law fired (transcode true): the
+// ratchet-triggered enqueue proceeds without the opt-in codec knob.
 // Nothing failed → (false, nil), the handler's 400 nothing_failed.
 func retryFailedPack(ctx context.Context, st *store.Store, enqueue func(string, bool) error, row store.Item, optInCodecs, transcode bool) (bool, error) {
 	doc := decodeItemDoc(row.Document)
@@ -180,7 +180,7 @@ func newPlayClosure(st *store.Store, enqueue func(string, bool) error, mediaSvc 
 		}
 		// Eviction D3 — the real play's re-arm (see suppressionSet).
 		sup.clear(itemID)
-		// The payload law (capability-driven-serving D4): the request's
+		// The payload law: the request's
 		// declared caps decide the build mode every enqueue this play makes.
 		payload := transcodePayload(stream.ParseCaps(caps), decodeItemDoc(row.Document), mediaSvc, transcodeKnob)
 		if !retry {
@@ -196,7 +196,7 @@ func newPlayClosure(st *store.Store, enqueue func(string, bool) error, mediaSvc 
 
 // reasonTranscodeOff is the build-time policy token for a transcode-mode job
 // that reaches the executor with the transcode knob flipped off between
-// enqueue and build (capability-driven-serving D4): the persisted failed
+// enqueue and build: the persisted failed
 // state carries it verbatim, no pack_failed ledger row — the knob
 // re-enabled, the next ratchet-triggering request re-enqueues with no manual
 // step. The descriptor's refusal vocabulary is unchanged by it (a failed
@@ -206,25 +206,34 @@ const reasonTranscodeOff = "transcode_disabled"
 // packGateRefusal judges the BUILD-TIME gate (playback-capability-gate D4):
 // a job enqueued under an enabled knob re-consults the same judge right
 // before Pack; a closed verdict wraps refusal.PolicyRefusal BEFORE the
-// failure ledger — a knob setting never charges the 30-day cooldown. A
-// transcode-mode job is judged by the transcode knob instead
-// (capability-driven-serving D4 — the serve-and-ratchet arm the opt-in gate
-// does not govern): knob off = the flip refusal, knob on = the opt-in gate
-// is out of the way entirely.
+// failure ledger — a knob setting never charges the 30-day cooldown. The
+// posture it judges with is packGateVerdict's — the same verdict the
+// job-start log line renders, so log and refusal can never disagree.
 func packGateRefusal(ff map[string]any, optInCodecs, transcode, transcodeKnob bool) error {
-	if transcode {
-		if !transcodeKnob {
-			return refusal.PolicyRefusal{Reason: reasonTranscodeOff}
-		}
-		return nil
-	}
-	if gate := stream.PackGate(ff, optInCodecs); gate != stream.GateOpen {
+	if gate := packGateVerdict(ff, optInCodecs, transcode, transcodeKnob); gate != stream.GateOpen {
 		return refusal.PolicyRefusal{Reason: string(gate)}
 	}
 	return nil
 }
 
-// transcodePayload judges the payload law (capability-driven-serving D4):
+// packGateVerdict is the gate a pack job's BUILD MODE governs: a
+// transcode-mode job answers to the transcode knob alone (the
+// serve-and-ratchet arm the opt-in gate does not govern) — knob on = open,
+// knob off = the flip token — while a remux-mode job keeps stream.PackGate
+// over the opt-in knob verbatim. One judge for both consumers, so a ratchet
+// deployment can never log codec_not_opted_in over a build that publishes
+// transcode.
+func packGateVerdict(ff map[string]any, optInCodecs, transcode, transcodeKnob bool) stream.Gate {
+	if transcode {
+		if !transcodeKnob {
+			return stream.Gate(reasonTranscodeOff)
+		}
+		return stream.GateOpen
+	}
+	return stream.PackGate(ff, optInCodecs)
+}
+
+// transcodePayload judges the payload law:
 // the triggering request's declaration is PRESENT, the pack's codecs name
 // HEVC, the declaration lacks hevc, and the transcode knob is enabled. The
 // pack codecs read PackCodecs — the describeCodecs source: the recorded
@@ -261,6 +270,15 @@ func logPackGate(itemID string, ff map[string]any, gate stream.Gate) {
 	}
 	slog.Info("pack: gate", "item", itemID, "class", string(stream.Classify(ff, true)),
 		"gate", verdict, "codecs", packGateCodecs(ff))
+}
+
+// logPackJobGate emits the job-start line with the verdict the job's BUILD
+// MODE governs (packGateVerdict — the same posture packGateRefusal judges
+// the build with): a transcode job's gate tracks the transcode knob, a
+// remux job's stays on the opt-in gate. The rendered line itself stays
+// knob-free — logPackGate renders whatever verdict it is handed.
+func logPackJobGate(itemID string, ff map[string]any, optInCodecs, transcode, transcodeKnob bool) {
+	logPackGate(itemID, ff, packGateVerdict(ff, optInCodecs, transcode, transcodeKnob))
 }
 
 // packGateCodecs renders the ffprobe facts into one compact codec-fact
@@ -417,7 +435,7 @@ func (s *suppressionSet) snapshot() map[string]bool {
 // EXPLICIT-repack repackEnqueue — the drain-time absorption must not eat
 // them (packaged-playback's frontier requirement orders the rebuild). Both
 // seams carry the lane's payload flag; the sweep passes the remux default
-// unconditionally (capability-driven-serving D4 — the frontier and the
+// unconditionally (the frontier and the
 // sweep never encode).
 // Never fatal — the next tick retries.
 func newSweep(st *store.Store, root string, validate func(itemID, nonce string) error, enqueue, repackEnqueue func(string, bool) error, budgetBytes int64, optInCodecs bool, sup *suppressionSet, served *servedIndex) func(context.Context) {
@@ -774,8 +792,8 @@ func sweepIntegrity(ctx context.Context, st *store.Store, root string, validate 
 // episodeFromDoc projects one item document into the orchestrator's narrow
 // Episode input: the pack gate (D1 — the single judge every pack seam
 // consults), the published-build state, and the pack_failed cooldown
-// deadline (zero when none). transcode is the payload law's bit
-// (capability-driven-serving D4): a ratchet-triggered request makes the item
+// deadline (zero when none). transcode is the payload law's bit: a
+// ratchet-triggered request makes the item
 // packable even where the opt-in knob closes the remux gate — the one
 // packaging path the opt-in gate does not govern. The sweep path passes the
 // remux default: the frontier never encodes.

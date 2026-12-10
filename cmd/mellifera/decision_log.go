@@ -43,7 +43,7 @@ const (
 // through the forced EnqueuePackRepack seam — legacy builds are complete BY
 // DESIGN, so the drain-time absorption must not eat the re-front — while the
 // GET still answers the current old build. It also runs the capability-
-// triggered ratchet (capability-driven-serving D4): a COMPLETE remux build
+// triggered ratchet: a COMPLETE remux build
 // whose codecs name hevc, requested by a declared client lacking hevc under
 // the enabled transcode knob, enqueues exactly ONE transcode repack through
 // the same forced seam — the lane's per-item lease absorbs repeated GETs —
@@ -65,8 +65,8 @@ func playbackDescriptor(ctx context.Context, st *store.Store, mediaSvc *stream.S
 	if err := json.Unmarshal(row.Document, &doc); err != nil {
 		return api.Playback{}, err
 	}
-	// The payload law (capability-driven-serving D4): the request's declared
-	// caps decide the build mode every enqueue this GET makes.
+	// The payload law: the request's declared caps decide the build mode
+	// every enqueue this GET makes.
 	payload := transcodePayload(stream.ParseCaps(caps), doc, mediaSvc, transcodeKnob)
 	// Lazy repack trigger (repack-descriptor-trigger), BEFORE the answer is
 	// composed: the same stale-build decision as the play verb, byte-for-byte
@@ -77,7 +77,7 @@ func playbackDescriptor(ctx context.Context, st *store.Store, mediaSvc *stream.S
 	// changes its answer — the descriptor below still serves the current old
 	// build while the repack runs.
 	legacyRepackOnPlay(enqueue, doc, itemID, optInCodecs, payload)
-	// The ratchet arm (capability-driven-serving D4): a COMPLETE build (the
+	// The ratchet arm: a COMPLETE build (the
 	// stale leg above already carried its repack) whose codecs name hevc to
 	// a hevc-lacking declared client under the enabled knob enqueues exactly
 	// one transcode repack — the lease absorbs the repeats, the opt-in gate

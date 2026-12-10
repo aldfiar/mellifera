@@ -421,9 +421,12 @@ func main() {
 		// Job-start gate line (pack-manifest-audio D7): ONE "pack: gate" line
 		// per pack job, before Pack; on a refusal the PolicyRefusal ends the
 		// flow with no publish line (the persisted failed state is enrich's).
-		// Stays knob-free (capability-driven-serving D6 precedent): the line
-		// never reads the transcode knob.
-		logPackGate(itemID, ffprobe, stream.PackGate(ffprobe, mediaSvc.OptInCodecs))
+		// The verdict is the one the job's build mode governs (logPackJobGate
+		// — the same posture packGateRefusal judges with below): a transcode
+		// job's gate tracks the transcode knob, a remux job's the opt-in gate,
+		// so the line can never close codec_not_opted_in over a job whose
+		// publish says mode=transcode.
+		logPackJobGate(itemID, ffprobe, mediaSvc.OptInCodecs, transcode, cfg.streamTranscode)
 		if err := packGateRefusal(ffprobe, mediaSvc.OptInCodecs, transcode, cfg.streamTranscode); err != nil {
 			return pack.PackOutcome{}, err
 		}
@@ -860,7 +863,7 @@ func loadConfig() config {
 		// default): false folds HEVC/AC-3 to direct_only, true makes them
 		// packable.
 		optInCodecs: envBool("MELLIFERA_STREAM_OPT_IN_CODECS", false),
-		// Transcode knob (capability-driven-serving D4, default off — the
+		// Transcode knob (default off — the
 		// locked default): gates ONLY the serve-and-ratchet arm — the
 		// capability-triggered transcode build — never the opt-in codec
 		// knob's remux packability.

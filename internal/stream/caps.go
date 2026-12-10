@@ -136,7 +136,7 @@ type floorAnswer struct {
 	floorURL                     string // the direct floor's original play URL — the upgrade target
 }
 
-// capsFloor applies the monotone caps rule (capability-driven-serving D2) to
+// capsFloor applies the monotone caps rule to
 // one descriptor answer, pure over the stored document — read, never
 // written. Step 0: a zero declaration is the shipped answer verbatim
 // (absent caps = the legacy path). Step 1: a declaration can only UPGRADE
@@ -172,7 +172,7 @@ func (c Caps) empty() bool {
 }
 
 // Present reports a declaration that parsed to anything — the payload law's
-// caps-present leg (capability-driven-serving D4). Judged on the PARSED
+// caps-present leg. Judged on the PARSED
 // value, never the raw tokens: a caps parameter holding only unknown tokens
 // parses to the zero Caps and reads absent, the same step-0 mark the
 // descriptor rule floors on. A method, not a package-level export: the

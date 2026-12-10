@@ -45,7 +45,7 @@ type Deps struct {
 	// episode-linked audio sidecar files' absolute paths in document order
 	// (serial-watch-flow D-2), extracted from the document and derived from the
 	// episode's own stored facts by documentVoiceoverPaths — never a client
-	// path. transcode is the payload flag (capability-driven-serving D-2): the
+	// path. transcode is the payload flag: the
 	// requested build mode — false = the remux default, true = the transcode
 	// build — passed through the lane verbatim; the seam owns its meaning.
 	// An error is a terminal packaging failure: the lane records a

@@ -39,7 +39,7 @@
 // worker routes it to the lane driver, and the driver runs the
 // Deps.PackItem seam — wired flat in cmd/mellifera to the stream package, so
 // enrich never imports stream (Interface 2). Every entry carries the trailing
-// payload flag (capability-driven-serving D-2): the requested build mode
+// payload flag: the requested build mode
 // (false = the remux default, true = the transcode build) delivered into the
 // PackItem call verbatim — pure payload that only rides the task; the
 // duplicate-front absorption judges the item's stored streams state and never

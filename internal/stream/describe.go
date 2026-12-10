@@ -91,7 +91,7 @@ const (
 // (streamLayout — fix-tv-unblock-2 Interfaces 1); sections and voiceovers
 // project stored facts only (projectChapters, projectVoiceovers —
 // serial-watch-flow D-2), ordered, never a re-probe, never a write. caps
-// applies the monotone caps rule (capability-driven-serving D2) at the
+// applies the monotone caps rule at the
 // honesty projection — the rule's one consumption point: a zero declaration
 // answers byte-identical to the shipped projection, a declaration can only
 // upgrade the answer to the playable direct floor for THIS client (never
@@ -180,7 +180,7 @@ func describeCodecs(streams, ffprobe any) ([]string, string) {
 }
 
 // PackCodecs exposes the unexported describeCodecs answer to cmd/mellifera's
-// playback closures (capability-driven-serving D4): the payload law's
+// playback closures: the payload law's
 // pack-codec HEVC judgment reads it. Exactly the descriptor's own source —
 // the recorded value wins, a namespace predating the record composes from
 // the stored source ffprobe facts, and an uncomposable build answers nil

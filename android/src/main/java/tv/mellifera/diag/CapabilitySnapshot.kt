@@ -189,8 +189,12 @@ private val codecTokenOrder = listOf(
  * the rows' mimes. The limits ride the hevc rows alone and render the
  * BINDING minimum — max-width/max-height are the smallest ceilings across
  * every row that claims hevc (a 4K row beside a 1080p row honestly declares
- * 1920), and profiles render each row's profile/level entries verbatim,
- * deduplicated in first-seen order. The containers alone survive a table
+ * 1920). Profile entries never ride the wire: the table reports numeric
+ * MediaCodec constants (e.g. 2/1) that can never fold-match the server's
+ * named ffprobe profile facts ("Main 10" → "main10"), so declaring them
+ * would false-veto the direct lane on every profile-fact item — and the
+ * limits already carry the decode ceiling honestly, so under-declaration
+ * here is the safe direction. The containers alone survive a table
  * that proves no codecs (the extractors are Media3 compile-time facts, not
  * decoder-table facts); the caller sends the string only when non-empty.
  */
@@ -206,11 +210,6 @@ fun capsTokens(facts: DeviceFacts): String {
         val hevcRows = facts.decoders.filter { mimeCodecTokens[it.mime.lowercase()] == "hevc" }
         hevcRows.mapNotNull { it.maxWidth }.minOrNull()?.let { add("max-width=$it") }
         hevcRows.mapNotNull { it.maxHeight }.minOrNull()?.let { add("max-height=$it") }
-        hevcRows.flatMap { it.profiles.split(',') }
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .forEach { add("profiles=$it") }
     }
     return tokens.joinToString(",")
 }

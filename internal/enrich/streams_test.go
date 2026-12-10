@@ -352,7 +352,7 @@ func TestStreamsLane(t *testing.T) {
 		streamsState(t, s, "i_pack_q", "complete", 2*time.Second)
 	})
 
-	// The payload flag (capability-driven-serving D-2) reaches the PackItem
+	// The payload flag reaches the PackItem
 	// seam verbatim: false is the remux default, true the transcode build —
 	// through the direct driver and through a real enqueue -> drain alike.
 	t.Run("payload_flag_delivered_verbatim", func(t *testing.T) {
@@ -729,8 +729,8 @@ func TestWorkStreamsForcedRebuild(t *testing.T) {
 		t.Fatalf("persisted streams = %v, want the forced rebuild's outcome", st)
 	}
 
-	// The payload flag is orthogonal to the absorption (capability-driven-
-	// serving D-2): an ABSORBING drain carrying transcode=true still drops the
+	// The payload flag is orthogonal to the absorption: an ABSORBING drain
+	// carrying transcode=true still drops the
 	// settled front — absorption judges the stored state, never the payload —
 	// and a forced remux drain still rebuilds, delivering its flag verbatim.
 	q.workStreams(ctx, "i_repack_force", false, true)
@@ -816,8 +816,8 @@ func TestEnqueuePackUrgent(t *testing.T) {
 		}
 	})
 
-	// The payload flag rides the buffered lane task verbatim (capability-
-	// driven-serving D-2), and it changes nothing else about the task shape —
+	// The payload flag rides the buffered lane task verbatim, and it changes
+	// nothing else about the task shape —
 	// force and the flag are independent axes.
 	t.Run("payload_flag_rides_the_lane_task", func(t *testing.T) {
 		s, reg := queueTestStore(t)

@@ -19,7 +19,7 @@ import (
 // persisted document is never written, and the persisted packaging namespace
 // never carries the projection.
 //
-// The caps axis (capability-driven-serving D2) rides the same fixtures: a
+// The caps axis rides the same fixtures: a
 // zero Caps is the legacy path — every shipped answer byte-identical under
 // every knob position; a declaration can only UPGRADE the answer to the
 // playable direct floor for that client (state as persisted, no state_reason,
