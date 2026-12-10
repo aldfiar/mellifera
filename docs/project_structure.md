@@ -1,6 +1,6 @@
 # Project Structure
 
-<!-- wf:regen:stamp emitter=3 map_fp=composite:94f81b2b6485b2f267f9b661f7fcef8720960dae9b88baa3d340424e2f2c2391 -->
+<!-- wf:regen:stamp emitter=3 map_fp=composite:47f61ce5b737ed0c8fd134add6ac4a6649a54af5b8bf1cc1238cea6a89cca450 -->
 
 <!-- wf:regen:annotations -->
 # Mellifera — Project Structure
@@ -1538,8 +1538,8 @@ mellifera/
 │   ├── gradlew
 │   ├── gradlew.bat
 │   └── settings.gradle.kts
-├── cmd/                 # 38 files
-│   └── mellifera/  # 38 files
+├── cmd/                 # 39 files
+│   └── mellifera/  # 39 files
 │       ├── browse_wiring.go
 │       ├── browse_wiring_test.go
 │       ├── chain_mute_test.go
@@ -1556,6 +1556,7 @@ mellifera/
 │       ├── optional_load_test.go
 │       ├── pack_gate_log_test.go
 │       ├── playback.go
+│       ├── playback_churn_repro_test.go
 │       ├── playback_gate_test.go
 │       ├── plugin_configs_closure_test.go
 │       ├── recs_backfill.go
@@ -1591,7 +1592,7 @@ mellifera/
 │   ├── prior-art.md
 │   ├── project_structure.md
 │   └── ui-roadmap.md
-├── internal/            # 356 files
+├── internal/            # 358 files
 │   ├── access/        # 5 files
 │   │   ├── context.go
 │   │   ├── context_test.go
@@ -1880,10 +1881,11 @@ mellifera/
 │   │   └── refusal.go
 │   ├── relay/         # 1 files
 │   │   └── relay.go
-│   ├── scan/          # 11 files
+│   ├── scan/          # 12 files
 │   │   ├── adopt.go
 │   │   ├── adopt_test.go
 │   │   ├── carry_test.go
+│   │   ├── churn_flip_repro_test.go
 │   │   ├── doc.go
 │   │   ├── joint_truncated_grpc_test.go
 │   │   ├── parsed_abs_test.go
@@ -1894,7 +1896,7 @@ mellifera/
 │   │   └── sweep_truncated_stream_test.go
 │   ├── sourcestate/   # 1 files
 │   │   └── sourcestate.go
-│   ├── store/         # 35 files
+│   ├── store/         # 36 files
 │   │   ├── accounts_test.go
 │   │   ├── adopt.go
 │   │   ├── adopt_test.go
@@ -1915,6 +1917,7 @@ mellifera/
 │   │   ├── metadata_source_prefs.go
 │   │   ├── metadata_source_prefs_test.go
 │   │   ├── open.go
+│   │   ├── open_test.go
 │   │   ├── pairing.go
 │   │   ├── pairing_test.go
 │   │   ├── progress.go
@@ -2289,7 +2292,7 @@ mellifera/
 
 ## Generated artifacts
 
-- `.tmp/.source_map.json` — source map (files=724; auto-built on miss/stale by `wf index` consumers)
+- `.tmp/.source_map.json` — source map (files=725; auto-built on miss/stale by `wf index` consumers)
 - `.tmp/.project_context.json` — ABSENT (placeholder; context-derived fields unset — run /analyze)
 
 ## File Counts
@@ -2350,10 +2353,10 @@ mellifera/
 | android/src/test/java/tv/mellifera/playback/ | 8 |
 | android/src/test/java/tv/mellifera/state/ | 2 |
 | android/src/test/java/tv/mellifera/ui/ | 5 |
-| cmd/ | 38 |
-| cmd/mellifera/ | 38 |
+| cmd/ | 39 |
+| cmd/mellifera/ | 39 |
 | docs/ | 12 |
-| internal/ | 356 |
+| internal/ | 358 |
 | internal/access/ | 5 |
 | internal/api/ | 91 |
 | internal/api/testdata/ | 3 |
@@ -2379,9 +2382,9 @@ mellifera/
 | internal/recs/ | 3 |
 | internal/refusal/ | 1 |
 | internal/relay/ | 1 |
-| internal/scan/ | 11 |
+| internal/scan/ | 12 |
 | internal/sourcestate/ | 1 |
-| internal/store/ | 35 |
+| internal/store/ | 36 |
 | internal/stream/ | 28 |
 | internal/stream/testdata/ | 1 |
 | internal/stream/testdata/golden/ | 1 |
