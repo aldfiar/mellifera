@@ -4,6 +4,7 @@
 package stream
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -17,6 +18,15 @@ import (
 // (D2), hls answers and native-container answers keep the classic shape, the
 // persisted document is never written, and the persisted packaging namespace
 // never carries the projection.
+//
+// The caps axis (capability-driven-serving D2) rides the same fixtures: a
+// zero Caps is the legacy path — every shipped answer byte-identical under
+// every knob position; a declaration can only UPGRADE the answer to the
+// playable direct floor for that client (state as persisted, no state_reason,
+// the original play URL, no stored write), the fact vetoes beat tokens
+// (ten-bit h264 and frames over the declared decode limits never upgrade),
+// and every non-hls answer keeps the original play URL unconditionally —
+// the UNSUPPORTED projection included.
 func TestDescribeHonesty(t *testing.T) {
 	// Synthetic verbatim ffprobe blobs (the same fixture shapes
 	// TestClassification judges).
@@ -25,6 +35,9 @@ func TestDescribeHonesty(t *testing.T) {
 		mkvOptIn    = `{"streams":[{"codec_type":"video","codec_name":"hevc","pix_fmt":"yuv420p10le"},{"codec_type":"audio","codec_name":"aac"}],"format":{"format_name":"matroska,webm"}}`
 		mkvTenBit   = `{"streams":[{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p10le"},{"codec_type":"audio","codec_name":"aac"}],"format":{"format_name":"matroska,webm"}}`
 		mp4Native   = `{"streams":[{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"},{"codec_type":"audio","codec_name":"aac"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"}}`
+		// The 4K HEVC shape the decode-limit vetoes judge: covered codecs and
+		// container, but stored frames wider and taller than a 1080p ceiling.
+		mkvHevc4K = `{"streams":[{"codec_type":"video","codec_name":"hevc","pix_fmt":"yuv420p10le","width":3840,"height":2160},{"codec_type":"audio","codec_name":"aac"}],"format":{"format_name":"matroska,webm"}}`
 	)
 	facts := func(raw string) map[string]any {
 		t.Helper()
@@ -34,64 +47,64 @@ func TestDescribeHonesty(t *testing.T) {
 		}
 		return f
 	}
+	// The client declarations under test, parsed through the wire vocabulary.
+	hevcCapable := ParseCaps([]string{"matroska", "hevc", "aac"})
+	hevcLacking := ParseCaps([]string{"matroska", "h264", "aac"})
+	h264Capable := ParseCaps([]string{"matroska", "h264", "aac", "max-width=7680", "max-height=4320"})
 
 	cases := []struct {
-		name           string
-		optIn          bool // the Service's opt-in codec knob
-		doc            map[string]any
-		wantMode       string
-		wantState      string
-		wantReason     string
-		wantFloorURL   bool // play_url is the direct floor's original URL
-		wantPlaylistHR bool // play_url rides the stored playlist (hls)
+		name         string
+		optIn        bool // the Service's opt-in codec knob
+		doc          map[string]any
+		caps         Caps // zero = the legacy, caps-absent path
+		setup        func(t *testing.T, s *Service)
+		wantMode     string
+		wantState    string
+		wantReason   string
+		wantNoCodecs bool // the answer carries no codecs and codecsSrc none
 	}{
 		// Scenario: non-native container answers preparing with a reason.
 		{
-			name:         "unpackaged_mkv_packable_answers_preparing",
-			doc:          map[string]any{"ffprobe": facts(mkvPackable)},
-			wantMode:     ModeDirect,
-			wantState:    StatePreparing,
-			wantReason:   ReasonNonNativeContainer,
-			wantFloorURL: true,
+			name:       "unpackaged_mkv_packable_answers_preparing",
+			doc:        map[string]any{"ffprobe": facts(mkvPackable)},
+			wantMode:   ModeDirect,
+			wantState:  StatePreparing,
+			wantReason: ReasonNonNativeContainer,
 		},
 		// Scenario: packaging-hopeless codec answers unsupported until the
 		// knob flips — opt_in classification knob-off is codec_not_opted_in.
 		{
-			name:         "mkv_opt_in_knob_off_answers_unsupported_not_opted_in",
-			doc:          map[string]any{"ffprobe": facts(mkvOptIn)},
-			wantMode:     ModeDirect,
-			wantState:    StateUnsupported,
-			wantReason:   ReasonCodecNotOptedIn,
-			wantFloorURL: true,
+			name:       "mkv_opt_in_knob_off_answers_unsupported_not_opted_in",
+			doc:        map[string]any{"ffprobe": facts(mkvOptIn)},
+			wantMode:   ModeDirect,
+			wantState:  StateUnsupported,
+			wantReason: ReasonCodecNotOptedIn,
 		},
 		{
-			name:         "mkv_opt_in_knob_on_answers_preparing",
-			optIn:        true,
-			doc:          map[string]any{"ffprobe": facts(mkvOptIn)},
-			wantMode:     ModeDirect,
-			wantState:    StatePreparing,
-			wantReason:   ReasonNonNativeContainer,
-			wantFloorURL: true,
+			name:       "mkv_opt_in_knob_on_answers_preparing",
+			optIn:      true,
+			doc:        map[string]any{"ffprobe": facts(mkvOptIn)},
+			wantMode:   ModeDirect,
+			wantState:  StatePreparing,
+			wantReason: ReasonNonNativeContainer,
 		},
 		// direct_only is unsupported regardless of the knob.
 		{
-			name:         "mkv_direct_only_answers_unsupported_codec",
-			optIn:        true,
-			doc:          map[string]any{"ffprobe": facts(mkvTenBit)},
-			wantMode:     ModeDirect,
-			wantState:    StateUnsupported,
-			wantReason:   ReasonCodecUnsupported,
-			wantFloorURL: true,
+			name:       "mkv_direct_only_answers_unsupported_codec",
+			optIn:      true,
+			doc:        map[string]any{"ffprobe": facts(mkvTenBit)},
+			wantMode:   ModeDirect,
+			wantState:  StateUnsupported,
+			wantReason: ReasonCodecUnsupported,
 		},
 		// Scenario: native container keeps the classic descriptor — state as
 		// persisted, no reason, playable play URL.
 		{
-			name:         "unpackaged_mp4_keeps_classic_descriptor",
-			doc:          map[string]any{"ffprobe": facts(mp4Native)},
-			wantMode:     ModeDirect,
-			wantState:    StateNone,
-			wantReason:   "",
-			wantFloorURL: true,
+			name:       "unpackaged_mp4_keeps_classic_descriptor",
+			doc:        map[string]any{"ffprobe": facts(mp4Native)},
+			wantMode:   ModeDirect,
+			wantState:  StateNone,
+			wantReason: "",
 		},
 		// Packaged answers unchanged (hls, no reason) even over non-native
 		// source facts.
@@ -101,10 +114,9 @@ func TestDescribeHonesty(t *testing.T) {
 				"streams": map[string]any{"state": StatePartial, "playlist": "/media/it/n0/index.m3u8"},
 				"ffprobe": facts(mkvPackable),
 			},
-			wantMode:       ModeHls,
-			wantState:      StatePartial,
-			wantReason:     "",
-			wantPlaylistHR: true,
+			wantMode:   ModeHls,
+			wantState:  StatePartial,
+			wantReason: "",
 		},
 		// Scenario: broken build answers the direct floor — and the D5 guard's
 		// wire shape is byte-identical: persisted state, no projection.
@@ -115,10 +127,9 @@ func TestDescribeHonesty(t *testing.T) {
 				d["ffprobe"] = facts(mkvPackable)
 				return d
 			}(),
-			wantMode:     ModeDirect,
-			wantState:    StateComplete,
-			wantReason:   "",
-			wantFloorURL: true,
+			wantMode:   ModeDirect,
+			wantState:  StateComplete,
+			wantReason: "",
 		},
 		// A failed state keeps its value and retry affordance, carrying only
 		// the non-native marker.
@@ -128,10 +139,9 @@ func TestDescribeHonesty(t *testing.T) {
 				"streams": map[string]any{"state": StateFailed, "reason": "ffmpeg died"},
 				"ffprobe": facts(mkvPackable),
 			},
-			wantMode:     ModeDirect,
-			wantState:    StateFailed,
-			wantReason:   ReasonNonNativeContainer,
-			wantFloorURL: true,
+			wantMode:   ModeDirect,
+			wantState:  StateFailed,
+			wantReason: ReasonNonNativeContainer,
 		},
 		{
 			name: "failed_native_carries_no_reason",
@@ -139,10 +149,108 @@ func TestDescribeHonesty(t *testing.T) {
 				"streams": map[string]any{"state": StateFailed, "reason": "ffmpeg died"},
 				"ffprobe": facts(mp4Native),
 			},
+			wantMode:   ModeDirect,
+			wantState:  StateFailed,
+			wantReason: "",
+		},
+		// Caps absent — the legacy path (step 0): every shipped answer holds
+		// byte-identical under every knob position.
+		{
+			name:       "tenbit_mkv_caps_absent_knob_off_answers_unsupported",
+			doc:        map[string]any{"ffprobe": facts(mkvTenBit)},
+			wantMode:   ModeDirect,
+			wantState:  StateUnsupported,
+			wantReason: ReasonCodecUnsupported,
+		},
+		{
+			name:       "mp4_caps_absent_knob_on_keeps_classic_descriptor",
+			optIn:      true,
+			doc:        map[string]any{"ffprobe": facts(mp4Native)},
+			wantMode:   ModeDirect,
+			wantState:  StateNone,
+			wantReason: "",
+		},
+		// Caps present — the client-relative upgrades (step 1): a hevc-capable
+		// declaration upgrades the HEVC MKV to the playable direct floor with
+		// the knobs at their defaults, whatever the shipped answer was.
+		{
+			name:         "hevc_caps_upgrade_unpacked_hevc_knob_off",
+			doc:          map[string]any{"ffprobe": facts(mkvOptIn)},
+			caps:         hevcCapable,
 			wantMode:     ModeDirect,
-			wantState:    StateFailed,
+			wantState:    StateNone,
 			wantReason:   "",
-			wantFloorURL: true,
+			wantNoCodecs: true,
+		},
+		{
+			// A remux-packed HEVC MKV answering hls upgrades to direct with the
+			// packaging state as persisted — the hls-only fields dropped.
+			name: "hevc_caps_upgrade_packed_hevc_knob_off",
+			doc: func() map[string]any {
+				d := completeDoc("it", "n9")
+				d["ffprobe"] = facts(mkvOptIn)
+				return d
+			}(),
+			setup: func(t *testing.T, s *Service) {
+				handBuild(t, s.Root, "it", "n9", healthyPlaylist, "init.mp4", "seg-00000.m4s", "seg-00001.m4s")
+			},
+			caps:         hevcCapable,
+			wantMode:     ModeDirect,
+			wantState:    StateComplete,
+			wantReason:   "",
+			wantNoCodecs: true,
+		},
+		// A declaration that does not cover the item leaves the shipped
+		// answer untouched — never a downgrade, under either knob position.
+		{
+			name:       "hevc_lacking_caps_knob_on_stays_preparing",
+			optIn:      true,
+			doc:        map[string]any{"ffprobe": facts(mkvOptIn)},
+			caps:       hevcLacking,
+			wantMode:   ModeDirect,
+			wantState:  StatePreparing,
+			wantReason: ReasonNonNativeContainer,
+		},
+		{
+			name:       "hevc_lacking_caps_knob_off_stays_unsupported_not_opted_in",
+			doc:        map[string]any{"ffprobe": facts(mkvOptIn)},
+			caps:       hevcLacking,
+			wantMode:   ModeDirect,
+			wantState:  StateUnsupported,
+			wantReason: ReasonCodecNotOptedIn,
+		},
+		// The vetoes beat tokens: a full h264 declaration over the ten-bit MKV
+		// (container, codec, audio, decode limits all passing) still never
+		// upgrades — High10 is barred whatever the client claims.
+		{
+			name:       "tenbit_veto_beats_full_declaration",
+			optIn:      true,
+			doc:        map[string]any{"ffprobe": facts(mkvTenBit)},
+			caps:       h264Capable,
+			wantMode:   ModeDirect,
+			wantState:  StateUnsupported,
+			wantReason: ReasonCodecUnsupported,
+		},
+		// The decode-limit leg judges stored dimensions: a 4K HEVC item a
+		// 1080p-ceiling declaration would otherwise upgrade stays at the
+		// shipped answer — width and height each veto alone.
+		{
+			name:       "oversized_width_veto_never_upgrades",
+			optIn:      true,
+			doc:        map[string]any{"ffprobe": facts(mkvHevc4K)},
+			caps:       ParseCaps([]string{"matroska", "hevc", "aac", "max-width=1920"}),
+			wantMode:   ModeDirect,
+			wantState:  StatePreparing,
+			wantReason: ReasonNonNativeContainer,
+		},
+		{
+			name:       "oversized_height_veto_never_upgrades",
+			optIn:      true,
+			doc:        map[string]any{"ffprobe": facts(mkvHevc4K)},
+			caps:       ParseCaps([]string{"matroska", "hevc", "aac", "max-height=1080"}),
+			wantMode:   ModeDirect,
+			wantState:  StatePreparing,
+			wantReason: ReasonNonNativeContainer,
 		},
 	}
 
@@ -150,24 +258,43 @@ func TestDescribeHonesty(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			s := &Service{Secret: []byte("k"), OptInCodecs: tc.optIn, Root: t.TempDir()}
-			mode, state, playURL, _, _, reason, _, _, _ := s.Describe("it", tc.doc)
+			if tc.setup != nil {
+				tc.setup(t, s)
+			}
+			before, err := json.Marshal(tc.doc)
+			if err != nil {
+				t.Fatalf("marshal before: %v", err)
+			}
+			mode, state, playURL, _, _, reason, codecs, codecsSrc, _ := s.Describe("it", tc.doc, tc.caps)
 			if mode != tc.wantMode || state != tc.wantState {
 				t.Fatalf("mode/state = %q/%q, want %q/%q", mode, state, tc.wantMode, tc.wantState)
 			}
 			if reason != tc.wantReason {
 				t.Fatalf("state_reason = %q, want %q", reason, tc.wantReason)
 			}
-			// D2: the play URL is retained on every answer — the floor's own
-			// address on direct answers, the stored playlist on hls ones.
-			switch {
-			case tc.wantFloorURL:
-				if !strings.HasPrefix(playURL, mediaPrefix+"/it/original?"+tokenQuery+"=") {
-					t.Fatalf("playURL = %q, want the retained direct floor URL", playURL)
-				}
-			case tc.wantPlaylistHR:
+			if tc.wantNoCodecs && (len(codecs) != 0 || codecsSrc != codecsSrcNone) {
+				t.Fatalf("codecs/codecs_src = %v/%q, want none (a direct answer never carries them)", codecs, codecsSrc)
+			}
+			// D2 and the caps floor law: the play URL is the direct floor's
+			// own address on EVERY non-hls answer — the UNSUPPORTED and
+			// caps-upgraded projections included — and the stored playlist
+			// URL on hls answers.
+			if mode == ModeHls {
 				if !strings.HasPrefix(playURL, "/media/it/n0/index.m3u8?"+tokenQuery+"=") {
 					t.Fatalf("playURL = %q, want the stored playlist URL", playURL)
 				}
+			} else if !strings.HasPrefix(playURL, mediaPrefix+"/it/original?"+tokenQuery+"=") {
+				t.Fatalf("playURL = %q, want the retained direct floor URL", playURL)
+			}
+			// The projection is read-side: the stored document stays
+			// byte-identical — the caps upgrade never persists the
+			// client-relative judgment.
+			after, err := json.Marshal(tc.doc)
+			if err != nil {
+				t.Fatalf("marshal after: %v", err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatalf("Describe mutated the document:\nbefore %s\nafter  %s", before, after)
 			}
 		})
 	}
@@ -184,7 +311,7 @@ func TestDescribeHonesty(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
-		mode, state, _, _, _, reason, _, _, _ := s.Describe("it", d)
+		mode, state, _, _, _, reason, _, _, _ := s.Describe("it", d, Caps{})
 		if mode != ModeDirect || state != StatePreparing || reason != ReasonNonNativeContainer {
 			t.Fatalf("descriptor = %q/%q/%q, want the preparing projection", mode, state, reason)
 		}

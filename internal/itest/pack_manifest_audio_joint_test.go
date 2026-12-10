@@ -262,7 +262,7 @@ func pmaPlaybackGET(ctx context.Context, st *store.Store, media *stream.Service,
 	if err := json.Unmarshal(row.Document, &doc); err != nil {
 		return api.Playback{}, err
 	}
-	mode, state, playURL, sections, voiceovers, stateReason, codecs, codecsSrc, _ := media.Describe(itemID, doc)
+	mode, state, playURL, sections, voiceovers, stateReason, codecs, codecsSrc, _ := media.Describe(itemID, doc, stream.Caps{})
 	token, _ := media.Issue(itemID, time.Now())
 	pmaLogDecision(itemID, mode, state,
 		pmaDecisionReason(mode, state, stateReason, pmaCooldowns(ctx, st)[itemID], time.Now()), codecsSrc)
@@ -294,7 +294,7 @@ func pmaMasterVersion(streams map[string]any) int {
 // pack.MasterRuleVersion is a stale build — the play enqueues exactly ONE
 // repack; gate-closed skips with ONE INFO line; the decision reads ONLY the
 // stored namespace doc.
-func pmaLegacyRepack(enqueue func(string) error, doc map[string]any, itemID string, optInCodecs bool) (queued, handled bool) {
+func pmaLegacyRepack(enqueue func(string, bool) error, doc map[string]any, itemID string, optInCodecs bool) (queued, handled bool) {
 	streams, _ := doc["streams"].(map[string]any)
 	state, _ := streams["state"].(string)
 	nonce, _ := streams["nonce"].(string)
@@ -306,7 +306,7 @@ func pmaLegacyRepack(enqueue func(string) error, doc map[string]any, itemID stri
 		slog.Info("orchestrator: legacy repack skipped", "item", itemID, "reason", string(gate))
 		return false, true
 	}
-	if err := enqueue(itemID); err != nil {
+	if err := enqueue(itemID, false); err != nil { // the remux default — these legs pin the remux laws
 		slog.Warn("orchestrator: legacy repack enqueue deferred", "item", itemID, "error", err)
 		return false, true
 	}
@@ -316,7 +316,7 @@ func pmaLegacyRepack(enqueue func(string) error, doc map[string]any, itemID stri
 
 // pmaPackOnPlay mirrors cmd/mellifera's packOnPlay (D-8): the legacy-repack
 // decision first, then the ordinary OnPlay policy over the item's projection.
-func pmaPackOnPlay(ctx context.Context, st *store.Store, enqueue func(string) error, row store.Item, optInCodecs bool) (bool, error) {
+func pmaPackOnPlay(ctx context.Context, st *store.Store, enqueue func(string, bool) error, row store.Item, optInCodecs bool) (bool, error) {
 	doc := map[string]any{}
 	_ = json.Unmarshal(row.Document, &doc)
 	if queued, handled := pmaLegacyRepack(enqueue, doc, row.ID, optInCodecs); handled {
@@ -334,7 +334,7 @@ func pmaPackOnPlay(ctx context.Context, st *store.Store, enqueue func(string) er
 	if !orchestrator.OnPlay(ep, time.Now()) {
 		return false, nil
 	}
-	if err := enqueue(row.ID); err != nil {
+	if err := enqueue(row.ID, false); err != nil { // the remux default — these legs pin the remux laws
 		slog.Warn("orchestrator: pack-on-play enqueue deferred", "item", row.ID, "error", err)
 		return false, nil
 	}
@@ -344,7 +344,7 @@ func pmaPackOnPlay(ctx context.Context, st *store.Store, enqueue func(string) er
 
 // pmaRetryFailed mirrors cmd/mellifera's retryFailedPack (the play verb's
 // retry branch) — kept for closure fidelity; no leg drives it.
-func pmaRetryFailed(ctx context.Context, st *store.Store, enqueue func(string) error, row store.Item, optInCodecs bool) (bool, error) {
+func pmaRetryFailed(ctx context.Context, st *store.Store, enqueue func(string, bool) error, row store.Item, optInCodecs bool) (bool, error) {
 	doc := map[string]any{}
 	_ = json.Unmarshal(row.Document, &doc)
 	streams, _ := doc["streams"].(map[string]any)
@@ -355,7 +355,7 @@ func pmaRetryFailed(ctx context.Context, st *store.Store, enqueue func(string) e
 	if gate := stream.PackGate(ff, optInCodecs); gate != stream.GateOpen {
 		return false, refusal.PlayRefusal{Reason: string(gate)}
 	}
-	if err := enqueue(row.ID); err != nil {
+	if err := enqueue(row.ID, false); err != nil { // the remux default — these legs pin the remux laws
 		return false, err
 	}
 	return true, nil
@@ -372,7 +372,7 @@ func pmaRetryFailed(ctx context.Context, st *store.Store, enqueue func(string) e
 func pmaQueue(t *testing.T, w *pbWorld, media *stream.Service, extra func()) *enrich.Queue {
 	t.Helper()
 	deps := enrich.Deps{Store: w.st, Modules: w.reg, Plugins: w.mgr}
-	deps.PackItem = func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string) (pack.PackOutcome, error) {
+	deps.PackItem = func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string, transcode bool) (pack.PackOutcome, error) {
 		pmaGateLine(itemID, ffprobe, stream.PackGate(ffprobe, media.OptInCodecs))
 		if gate := stream.PackGate(ffprobe, media.OptInCodecs); gate != stream.GateOpen {
 			return pack.PackOutcome{}, refusal.PolicyRefusal{Reason: string(gate)}
@@ -380,7 +380,7 @@ func pmaQueue(t *testing.T, w *pbWorld, media *stream.Service, extra func()) *en
 		if extra != nil {
 			extra()
 		}
-		build, err := media.Pack(ctx, itemID, absPath, ffprobe, voiceovers)
+		build, err := media.Pack(ctx, itemID, absPath, ffprobe, voiceovers, transcode)
 		return pack.PackOutcome{Playlist: build.Playlist, Nonce: build.Nonce, Codecs: build.Codecs, Layout: build.Layout}, err
 	}
 	q := enrich.NewQueue(deps, enrich.QueueConfig{Workers: 2, Backoff: time.Millisecond})
@@ -394,15 +394,15 @@ func pmaQueue(t *testing.T, w *pbWorld, media *stream.Service, extra func()) *en
 // pmaServer boots a real api+web router over the world with the mirrored
 // descriptor and play closures (decision lines included). enqueue is the play
 // verb's EnqueuePackUrgentRepack seam.
-func pmaServer(t *testing.T, w *pbWorld, enqueue func(string) error) string {
+func pmaServer(t *testing.T, w *pbWorld, enqueue func(string, bool) error) string {
 	t.Helper()
 	apiH := api.New(api.Deps{
 		AdminToken: w.token,
 		Store:      w.st,
-		Playback: func(ctx context.Context, itemID string) (api.Playback, error) {
+		Playback: func(ctx context.Context, itemID string, _ []string) (api.Playback, error) {
 			return pmaPlaybackGET(ctx, w.st, w.media, itemID)
 		},
-		Play: func(ctx context.Context, itemID string, retry bool, _ *float64) (bool, error) {
+		Play: func(ctx context.Context, itemID string, _ []string, retry bool, _ *float64) (bool, error) {
 			row, err := w.st.GetItem(ctx, itemID, access.System())
 			if err != nil {
 				return false, err // sql.ErrNoRows → 404 at the handler
@@ -781,7 +781,7 @@ func TestPackManifestAudioJoint(t *testing.T) {
 	var flowWindow []string
 	t.Run("a_rendition_master", func(t *testing.T) {
 		mark := log.mark()
-		if err := enqueueMain("pma_a"); err != nil {
+		if err := enqueueMain("pma_a", false); err != nil {
 			t.Fatalf("enqueue pma_a: %v", err)
 		}
 		streams := pbAwaitStreams(t, w.st, "pma_a", "complete", 60*time.Second)
@@ -947,7 +947,7 @@ func TestPackManifestAudioJoint(t *testing.T) {
 			map[string]any{"state": stream.StateNone})
 
 		mark := log.mark()
-		if err := enqueueB("pma_b"); err != nil {
+		if err := enqueueB("pma_b", false); err != nil {
 			t.Fatalf("enqueue pma_b: %v", err)
 		}
 		select {
@@ -1069,7 +1069,7 @@ func TestPackManifestAudioJoint(t *testing.T) {
 	t.Run("c_matroska_legacy_read_side", func(t *testing.T) {
 		pmaSeedItem(t, w, libID, "pma_c", "Movie C.mkv", mkvC, pmaMatroskaHEVCFacts(), "",
 			map[string]any{"state": stream.StateNone})
-		if err := enqueueMain("pma_c"); err != nil {
+		if err := enqueueMain("pma_c", false); err != nil {
 			t.Fatalf("enqueue pma_c: %v", err)
 		}
 		streams := pbAwaitStreams(t, w.st, "pma_c", "complete", 60*time.Second)

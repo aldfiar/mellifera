@@ -37,7 +37,7 @@ func TestDuplicateFrontAfterPublishRunsNoSecondBuild(t *testing.T) {
 
 	var packMu sync.Mutex
 	var packed []string
-	packItem := func(_ context.Context, itemID, _ string, _ map[string]any, _ []string) (pack.PackOutcome, error) {
+	packItem := func(_ context.Context, itemID, _ string, _ map[string]any, _ []string, _ bool) (pack.PackOutcome, error) {
 		packMu.Lock()
 		packed = append(packed, itemID)
 		packMu.Unlock()
@@ -60,13 +60,13 @@ func TestDuplicateFrontAfterPublishRunsNoSecondBuild(t *testing.T) {
 
 	// First front — the sweep's dispatch. Drains: one build, publish persists
 	// streams state complete.
-	if err := q.EnqueuePack("it_dup"); err != nil {
+	if err := q.EnqueuePack("it_dup", false); err != nil {
 		t.Fatalf("EnqueuePack (first front): %v", err)
 	}
 	awaitStreamsState(t, ctx, st, "it_dup", "complete")
 
 	// The echo — the next minute-tick's front of the just-published item.
-	if err := q.EnqueuePack("it_dup"); err != nil {
+	if err := q.EnqueuePack("it_dup", false); err != nil {
 		t.Fatalf("EnqueuePack (duplicate front): %v", err)
 	}
 

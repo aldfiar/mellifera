@@ -7,6 +7,7 @@ import type { ReactElement } from "react";
 
 import * as apiModule from "@/lib/api";
 import type { ItemDTO, PlaybackDescriptor } from "@/lib/api";
+import { resetPlayerCaps } from "@/lib/playerCaps";
 import Player from "@/components/playback/Player";
 
 // Box 3.4 — the player's Vitest floor, one describe per acceptance axis:
@@ -750,3 +751,44 @@ describe("Player — pre-mount capability probe (playback-capability-gate 3.1)",
     expect(hls.instances).toHaveLength(1);
   });
 });
+
+describe("Player — the playback verbs ride the session caps param", () => {
+  // The memo (lib/playerCaps) composes the device's capability tokens once
+  // per session; the descriptor GET and the play POST carry it as an
+  // additive query. The mount probe above stays the mount authority — this
+  // pins only the wire.
+  it("carries ?caps=<composed tokens> on both verbs when the device answers the probe", async () => {
+    stubMediaSource(true);
+    resetPlayerCaps();
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() =>
+        Promise.resolve(
+          new Response(JSON.stringify(HLS_DESCRIPTOR), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+      );
+
+    await apiModule.getPlayback("itm_1_9");
+    await apiModule.playItem("itm_1_9", {});
+
+    // Every supported family contributes its token, in vocabulary order.
+    const caps =
+      "mp4,matroska,webm,h264,hevc,vp8,vp9,av1,aac,mp3,ac3,eac3,flac,opus,vorbis,dts,truehd";
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      1,
+      `${apiModule.ENDPOINTS.playback("itm_1_9")}?caps=${encodeURIComponent(caps)}`,
+      expect.anything(),
+    );
+    expect(fetchSpy).toHaveBeenLastCalledWith(
+      `${apiModule.ENDPOINTS.play("itm_1_9")}?caps=${encodeURIComponent(caps)}`,
+      expect.anything(),
+    );
+    for (const call of fetchSpy.mock.calls) {
+      expect(call[0]).toContain("caps=");
+    }
+  });
+});
+

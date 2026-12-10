@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import tv.mellifera.browse.BrowseFlow
 import tv.mellifera.diag.DeviceFacts
 import tv.mellifera.diag.DiagTelemetry
+import tv.mellifera.diag.capsTokens
 import tv.mellifera.diag.snapshotEvent
 import tv.mellifera.home.HomeFlow
 import tv.mellifera.net.Api
@@ -134,6 +135,7 @@ class AppViewModel(
                 "playback needs a controller factory (the device wiring passes Media3Controller)"
             }.invoke(),
             transport = { playbackTransport() },
+            caps = capsDeclaration,
             infoLoader = { apiInfoLoader(sharedApi().service) },
             nextUpLoader = { apiNextUpLoader(sharedApi().service) },
             sender = beacon,
@@ -183,9 +185,11 @@ class AppViewModel(
     private fun playbackTransport(): PlaybackTransport {
         val api = sharedApi()
         return object : PlaybackTransport {
-            override suspend fun playback(itemId: String) = api.service.playback(itemId)
-            override suspend fun play(itemId: String, isRetry: Boolean) =
-                api.service.play(itemId, PlayRequest(isRetry))
+            override suspend fun playback(itemId: String, caps: String?) =
+                api.service.playback(itemId, caps)
+
+            override suspend fun play(itemId: String, isRetry: Boolean, caps: String?) =
+                api.service.play(itemId, PlayRequest(isRetry), caps)
 
             override suspend fun progress(itemId: String) = api.service.progress(itemId)
             override suspend fun putProgress(itemId: String, request: ProgressRequest) =
@@ -196,6 +200,22 @@ class AppViewModel(
     }
 
     private var snapshotSent = false
+
+    /**
+     * The session's decoder facts, collected ONCE — the capability snapshot
+     * and the playback verbs' caps declaration read the same table. Null
+     * (no collector injected) keeps the JVM construction framework-free.
+     */
+    private val cachedFacts: DeviceFacts? by lazy { deviceFacts?.invoke() }
+
+    /**
+     * The serialized declaration the playback verbs carry as a request
+     * input (the server's direct-upgrade judgment reads it; the machine
+     * never sees it). Sent only when non-empty.
+     */
+    private val capsDeclaration: String? by lazy {
+        cachedFacts?.let(::capsTokens)?.takeIf { it.isNotEmpty() }
+    }
 
     init {
         // A stored address skips the first-run entry; a stored token skips
@@ -269,8 +289,8 @@ class AppViewModel(
      * build with the flag off must never send). */
     private fun maybeEmitSnapshot() {
         if (snapshotSent) return
-        val collector = deviceFacts ?: return
+        val facts = cachedFacts ?: return
         snapshotSent = true
-        telemetry.emit(snapshotEvent(collector()))
+        telemetry.emit(snapshotEvent(facts))
     }
 }

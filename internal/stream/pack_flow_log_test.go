@@ -7,18 +7,22 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
 // TestPackFlowLog pins the pack flow's log vocabulary (pack-manifest-audio
-// D7): Pack reads from logs alone — ONE "streams: pack published" INFO line at
-// the success return carrying item, nonce, layout (single-variant |
+// D7, plus the transcode extension): Pack reads from logs alone —
+// ONE "streams: pack published" INFO line at the success return carrying
+// item, nonce, mode (remux | transcode), layout (single-variant |
 // rendition), variants, audio (the composed master's EXT-X-MEDIA member
 // count), codecs (recorded | degraded), and probes (the actual ffprobe
 // invocation count); ONE "streams: pack failed" WARN naming the failing stage
-// on any error; no per-segment lines ever; and INV4 holds (item id and nonce
+// on any error; a transcode build additionally logs ONE bounded
+// "streams: transcode progress" line per published chunk while a remux build
+// logs none; no per-segment lines ever; and INV4 holds (item id and nonce
 // are artifact identifiers — no token, no play URL).
 func TestPackFlowLog(t *testing.T) {
 	ctx := context.Background()
@@ -40,7 +44,7 @@ func TestPackFlowLog(t *testing.T) {
 		s := newTestService(t, filepath.Join(dir, "streams"), 600*time.Second) // whole file IS the head chunk
 		buf := captureLog(t)
 
-		build, err := s.Pack(ctx, "it_flow1", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil)
+		build, err := s.Pack(ctx, "it_flow1", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}
@@ -53,6 +57,7 @@ func TestPackFlowLog(t *testing.T) {
 		for key, want := range map[string]string{
 			"item":     "it_flow1",
 			"nonce":    build.Nonce,
+			"mode":     "remux", // the default build mode, always named
 			"layout":   "single-variant",
 			"variants": "1",
 			"audio":    "0",        // the single-variant master carries no EXT-X-MEDIA group
@@ -64,6 +69,9 @@ func TestPackFlowLog(t *testing.T) {
 		}
 		if n, want := logField(line, "probes"), "1"; n != want {
 			t.Fatalf("published line probes = %q, want %q (one ffprobe, the one variant):\n%s", n, want, line)
+		}
+		if lines := flowLines(buf, "streams: transcode progress"); len(lines) != 0 {
+			t.Fatalf("a remux build logged %d progress lines, want none (D6):\n%s", len(lines), buf)
 		}
 		// ONE line for the whole flow — no per-segment chatter.
 		if lines := strings.Count(strings.TrimRight(buf.String(), "\n"), "\n") + 1; lines != 1 {
@@ -81,7 +89,7 @@ func TestPackFlowLog(t *testing.T) {
 		buf := captureLog(t)
 
 		build, err := s.Pack(ctx, "it_flow2", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}},
-			[]string{v1, v2})
+			[]string{v1, v2}, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}
@@ -94,6 +102,7 @@ func TestPackFlowLog(t *testing.T) {
 		for key, want := range map[string]string{
 			"item":     "it_flow2",
 			"nonce":    build.Nonce,
+			"mode":     "remux", // the default build mode, always named
 			"layout":   "rendition",
 			"variants": "4",        // rend0 video + rend1 embedded + 2 voiceovers
 			"audio":    "3",        // the composed master's EXT-X-MEDIA TYPE=AUDIO members
@@ -106,6 +115,54 @@ func TestPackFlowLog(t *testing.T) {
 		if n, want := logField(line, "probes"), "4"; n != want {
 			t.Fatalf("published line probes = %q, want %q (one ffprobe per variant):\n%s", n, want, line)
 		}
+		if lines := flowLines(buf, "streams: transcode progress"); len(lines) != 0 {
+			t.Fatalf("a remux build logged %d progress lines, want none (D6):\n%s", len(lines), buf)
+		}
+		assertINV4(t, buf)
+	})
+
+	t.Run("transcode_progress_bounded_per_chunk", func(t *testing.T) {
+		requireLibx264(t) // a real encode; an encoder-less host skips honestly
+		dir := t.TempDir()
+		fixture := makeFixture(t, dir, 30*time.Second)
+		s := newTestService(t, filepath.Join(dir, "streams"), 5*time.Second) // head 5s + tail 25s: 6 chunks of 5s
+		buf := captureLog(t)
+
+		build, err := s.Pack(ctx, "it_flow5", fixture, map[string]any{"format": map[string]any{"duration": "30.0"}}, nil, true)
+		if err != nil {
+			t.Fatalf("Pack(transcode): %v", err)
+		}
+
+		lines := flowLines(buf, "streams: pack published")
+		if len(lines) != 1 {
+			t.Fatalf("got %d published lines, want exactly ONE (D7):\n%s", len(lines), buf)
+		}
+		if got, want := logField(lines[0], "mode"), "transcode"; got != want {
+			t.Fatalf("published line mode = %q, want %q:\n%s", got, want, lines[0])
+		}
+		// ONE line per published chunk: chunk 1 at the head-first publish,
+		// chunks 2..6 (ceil(30s/5s)) when the tail publishes — each naming
+		// item, nonce, chunk, and the boundary percent against the stored
+		// duration. Bounded by the chunk count, never per-segment.
+		progress := flowLines(buf, "streams: transcode progress")
+		if len(progress) != 6 {
+			t.Fatalf("got %d progress lines, want one per chunk (6):\n%s", len(progress), buf)
+		}
+		wantPercent := []string{"17", "33", "50", "67", "83", "100"}
+		for i, line := range progress {
+			if got, want := logField(line, "item"), "it_flow5"; got != want {
+				t.Fatalf("progress line item = %q, want %q:\n%s", got, want, line)
+			}
+			if got, want := logField(line, "nonce"), build.Nonce; got != want {
+				t.Fatalf("progress line nonce = %q, want %q:\n%s", got, want, line)
+			}
+			if got, want := logField(line, "chunk"), strconv.Itoa(i+1); got != want {
+				t.Fatalf("progress line %d chunk = %q, want %q:\n%s", i+1, got, want, line)
+			}
+			if got, want := logField(line, "percent"), wantPercent[i]; got != want {
+				t.Fatalf("progress line chunk %d percent = %q, want %q:\n%s", i+1, got, want, line)
+			}
+		}
 		assertINV4(t, buf)
 	})
 
@@ -116,7 +173,7 @@ func TestPackFlowLog(t *testing.T) {
 		s.FFmpeg = filepath.Join(dir, "no-such-ffmpeg") // the head phase never starts
 		buf := captureLog(t)
 
-		if _, err := s.Pack(ctx, "it_flow3", fixture, nil, nil); err == nil {
+		if _, err := s.Pack(ctx, "it_flow3", fixture, nil, nil, false); err == nil {
 			t.Fatal("Pack succeeded without ffmpeg; want an error")
 		}
 		if lines := flowLines(buf, "streams: pack published"); len(lines) != 0 {
@@ -143,7 +200,7 @@ func TestPackFlowLog(t *testing.T) {
 		s.afterHead = func(string) { s.FFmpeg = filepath.Join(dir, "no-such-ffmpeg") } // the tail phase never starts
 		buf := captureLog(t)
 
-		if _, err := s.Pack(ctx, "it_flow4", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil); err == nil {
+		if _, err := s.Pack(ctx, "it_flow4", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil, false); err == nil {
 			t.Fatal("Pack succeeded with a broken tail ffmpeg; want an error")
 		}
 		lines := flowLines(buf, "streams: pack failed")

@@ -90,31 +90,51 @@ const (
 // is untouched); layout is the lane's persisted layoutName, hls answers only
 // (streamLayout — fix-tv-unblock-2 Interfaces 1); sections and voiceovers
 // project stored facts only (projectChapters, projectVoiceovers —
-// serial-watch-flow D-2), ordered, never a re-probe, never a write.
-func (s *Service) Describe(itemID string, doc map[string]any) (mode, state, playURL string, sections, voiceovers []map[string]any, stateReason string, codecs []string, codecsSrc, layout string) {
+// serial-watch-flow D-2), ordered, never a re-probe, never a write. caps
+// applies the monotone caps rule (capability-driven-serving D2) at the
+// honesty projection — the rule's one consumption point: a zero declaration
+// answers byte-identical to the shipped projection, a declaration can only
+// upgrade the answer to the playable direct floor for THIS client (never
+// downgrade), and the client-relative judgment is read-side over stored
+// facts — never persisted, doc["streams"] keeps its value.
+func (s *Service) Describe(itemID string, doc map[string]any, caps Caps) (mode, state, playURL string, sections, voiceovers []map[string]any, stateReason string, codecs []string, codecsSrc, layout string) {
 	s.normalize()
 	state = streamState(doc["streams"])
 	voiceovers = projectVoiceovers(doc["parsed"])
 	chapters := projectChapters(doc["ffprobe"])
 	token, _ := s.Issue(itemID, timeNow())
+	floorURL := mediaPrefix + "/" + itemID + "/original?" + tokenQuery + "=" + token
+	ans := floorAnswer{mode: ModeDirect, state: state, playURL: floorURL, codecsSrc: codecsSrcNone, floorURL: floorURL}
 	if state == StatePartial || state == StateComplete {
 		if playlist := streamPlaylist(doc["streams"]); playlist != "" && s.buildHealthy(itemID, state, doc["streams"]) {
 			codecs, src := describeCodecs(doc["streams"], doc["ffprobe"])
-			return ModeHls, state, playlist + "?" + tokenQuery + "=" + token, chapters, voiceovers, "", codecs, src, streamLayout(doc["streams"])
+			ans = floorAnswer{
+				mode:      ModeHls,
+				state:     state,
+				playURL:   playlist + "?" + tokenQuery + "=" + token,
+				codecs:    codecs,
+				codecsSrc: src,
+				layout:    streamLayout(doc["streams"]),
+				floorURL:  floorURL,
+			}
 		}
 	}
-	reason := s.floorReason(doc["ffprobe"], state)
-	if state == StateNone && reason != "" {
-		// The honesty projection (D1): a none-state floor the client cannot
-		// decode answers preparing (the reason is the container alone) or
-		// unsupported (the codecs are the unmet gate) — never persisted:
-		// doc["streams"] keeps its none value.
-		state = StateUnsupported
-		if reason == ReasonNonNativeContainer {
-			state = StatePreparing
+	if ans.mode == ModeDirect {
+		reason := s.floorReason(doc["ffprobe"], state)
+		if state == StateNone && reason != "" {
+			// The honesty projection (D1): a none-state floor the client cannot
+			// decode answers preparing (the reason is the container alone) or
+			// unsupported (the codecs are the unmet gate) — never persisted:
+			// doc["streams"] keeps its none value.
+			ans.state = StateUnsupported
+			if reason == ReasonNonNativeContainer {
+				ans.state = StatePreparing
+			}
 		}
+		ans.reason = reason
 	}
-	return ModeDirect, state, mediaPrefix + "/" + itemID + "/original?" + tokenQuery + "=" + token, chapters, voiceovers, reason, nil, codecsSrcNone, ""
+	ans = capsFloor(ans, doc, caps)
+	return ans.mode, ans.state, ans.playURL, chapters, voiceovers, ans.reason, ans.codecs, ans.codecsSrc, ans.layout
 }
 
 // streamLayout reads the layout record the lane persisted at publish
@@ -157,6 +177,19 @@ func describeCodecs(streams, ffprobe any) ([]string, string) {
 		return cs, codecsSrcLegacy
 	}
 	return nil, codecsSrcNone
+}
+
+// PackCodecs exposes the unexported describeCodecs answer to cmd/mellifera's
+// playback closures (capability-driven-serving D4): the payload law's
+// pack-codec HEVC judgment reads it. Exactly the descriptor's own source —
+// the recorded value wins, a namespace predating the record composes from
+// the stored source ffprobe facts, and an uncomposable build answers nil
+// (fail-open: an item whose codecs name nothing can never ratchet).
+// A method, not a package-level export: the export budget counts names,
+// not methods.
+func (s *Service) PackCodecs(doc map[string]any) []string {
+	cs, _ := describeCodecs(doc["streams"], doc["ffprobe"])
+	return cs
 }
 
 // recordedCodecs reads the codec record the lane persisted at publish

@@ -156,7 +156,7 @@ func TestPlaybackDecisionLog(t *testing.T) {
 			// trigger: the decision rides only the stale-build shape).
 			enqueued := []string{}
 			pb, err := playbackDescriptor(ctx, st, mediaSvc,
-				func(id string) error { enqueued = append(enqueued, id); return nil }, false, tc.id)
+				func(id string, _ bool) error { enqueued = append(enqueued, id); return nil }, false, false, tc.id, nil)
 			if err != nil {
 				t.Fatalf("playbackDescriptor(%s): %v", tc.id, err)
 			}

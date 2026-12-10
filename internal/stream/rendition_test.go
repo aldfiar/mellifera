@@ -72,7 +72,7 @@ func TestPackRenditions(t *testing.T) {
 		s := newTestService(t, filepath.Join(dir, "streams"), 5*time.Second) // head 5s + tail 7s: both phases run
 
 		build, err := s.Pack(ctx, "it_rend", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}},
-			[]string{v1, v2})
+			[]string{v1, v2}, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}
@@ -186,7 +186,7 @@ func TestPackRenditions(t *testing.T) {
 		s := newTestService(t, filepath.Join(dir, "streams"), 5*time.Second)
 
 		build, err := s.Pack(ctx, "it_soft", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}},
-			[]string{missing, present})
+			[]string{missing, present}, false)
 		if err != nil {
 			t.Fatalf("Pack with one missing sidecar: %v (soft-omit must publish the rest)", err)
 		}
@@ -209,7 +209,7 @@ func TestPackRenditions(t *testing.T) {
 		s := newTestService(t, filepath.Join(dir, "streams"), 600*time.Second)
 
 		build, err := s.Pack(ctx, "it_sv", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}},
-			[]string{filepath.Join(dir, "gone.mka")}) // all soft-omitted
+			[]string{filepath.Join(dir, "gone.mka")}, false) // all soft-omitted
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}
@@ -262,7 +262,7 @@ func TestPackRenditions(t *testing.T) {
 				// byte-identical under the generalized builder — this case
 				// pins them unchanged.
 				name: "head", limitTo: true, wantMaps: 4,
-				args: renditionArgs("/in/f.mkv", voiceovers, 1, 600*time.Second, 4*time.Second, "/out", false),
+				args: renditionArgs("/in/f.mkv", voiceovers, 1, 600*time.Second, 4*time.Second, "/out", false, false, nil),
 				maps: []string{
 					"-map\x000:v:0", "-map\x000:a:0",
 					"-map\x001:a:0", "-map\x002:a:0",
@@ -271,7 +271,7 @@ func TestPackRenditions(t *testing.T) {
 			},
 			{
 				name: "tail", seekTo: true, wantMaps: 4,
-				args: renditionArgs("/in/f.mkv", voiceovers, 1, 600*time.Second, 4*time.Second, "/out", true),
+				args: renditionArgs("/in/f.mkv", voiceovers, 1, 600*time.Second, 4*time.Second, "/out", true, false, nil),
 				maps: []string{
 					"-map\x000:v:0", "-map\x000:a:0",
 					"-map\x001:a:0", "-map\x002:a:0",
@@ -284,7 +284,7 @@ func TestPackRenditions(t *testing.T) {
 				// and the var_stream_map lists all four audio renditions in
 				// output order (a:0..a:3).
 				name: "embedded2_head", limitTo: true, wantMaps: 5,
-				args: renditionArgs("/in/f.mkv", voiceovers, 2, 600*time.Second, 4*time.Second, "/out", false),
+				args: renditionArgs("/in/f.mkv", voiceovers, 2, 600*time.Second, 4*time.Second, "/out", false, false, nil),
 				maps: []string{
 					"-map\x000:v:0", "-map\x000:a:0", "-map\x000:a:1",
 					"-map\x001:a:0", "-map\x002:a:0",
@@ -293,7 +293,7 @@ func TestPackRenditions(t *testing.T) {
 			},
 			{
 				name: "embedded2_tail", seekTo: true, wantMaps: 5,
-				args: renditionArgs("/in/f.mkv", voiceovers, 2, 600*time.Second, 4*time.Second, "/out", true),
+				args: renditionArgs("/in/f.mkv", voiceovers, 2, 600*time.Second, 4*time.Second, "/out", true, false, nil),
 				maps: []string{
 					"-map\x000:v:0", "-map\x000:a:0", "-map\x000:a:1",
 					"-map\x001:a:0", "-map\x002:a:0",
@@ -370,7 +370,7 @@ func TestVoiceoverTracks(t *testing.T) {
 				map[string]any{"relative_path": "theme.flac", "kind": "audio"}, // no folder, no language
 			},
 		}}
-		_, _, _, _, voiceovers, _, _, _, _ := s.Describe("it", d)
+		_, _, _, _, voiceovers, _, _, _, _ := s.Describe("it", d, Caps{})
 		if len(voiceovers) != 3 {
 			t.Fatalf("voiceovers = %v, want 3 audio entries (subtitles never project)", voiceovers)
 		}
@@ -395,7 +395,7 @@ func TestVoiceoverTracks(t *testing.T) {
 			"no_sidecar": {"parsed": map[string]any{"absolute_path": "/lib/f.mkv"}},
 			"empty":      {"parsed": map[string]any{"sidecars": []any{}}},
 		} {
-			_, _, _, _, voiceovers, _, _, _, _ := s.Describe("it", d)
+			_, _, _, _, voiceovers, _, _, _, _ := s.Describe("it", d, Caps{})
 			if voiceovers == nil || len(voiceovers) != 0 {
 				t.Fatalf("%s: voiceovers = %#v, want an empty list", name, voiceovers)
 			}
@@ -419,8 +419,8 @@ func TestVoiceoverTracks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
-		mode1, state1, url1, _, vo1, _, _, _, _ := s.Describe("it", d)
-		mode2, state2, url2, _, vo2, _, _, _, _ := s.Describe("it", d)
+		mode1, state1, url1, _, vo1, _, _, _, _ := s.Describe("it", d, Caps{})
+		mode2, state2, url2, _, vo2, _, _, _, _ := s.Describe("it", d, Caps{})
 		after, err := json.Marshal(d)
 		if err != nil {
 			t.Fatalf("marshal: %v", err)

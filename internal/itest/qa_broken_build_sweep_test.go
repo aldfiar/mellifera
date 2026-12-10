@@ -136,7 +136,7 @@ func TestBrokenBuildRepackSweep(t *testing.T) {
 // main.go's EnqueuePackRepack (the forced dispatch; the re-fronts are
 // complete-state by design).
 // The decision is the production orchestrator.Repacks — no mirror there.
-func (w *pbWorld) pbIntegritySweep(t *testing.T, validate func(itemID, nonce string) error, enqueue func(string) error) []orchestrator.Job {
+func (w *pbWorld) pbIntegritySweep(t *testing.T, validate func(itemID, nonce string) error, enqueue func(string, bool) error) []orchestrator.Job {
 	t.Helper()
 	ctx := context.Background()
 	idDirs, err := os.ReadDir(w.root)
@@ -169,7 +169,7 @@ func (w *pbWorld) pbIntegritySweep(t *testing.T, validate func(itemID, nonce str
 	}
 	jobs := orchestrator.Repacks(items)
 	for _, job := range jobs {
-		if err := enqueue(job.ItemID); err != nil {
+		if err := enqueue(job.ItemID, false); err != nil { // the integrity sweep rides the remux default
 			t.Fatalf("integrity sweep enqueue %s: %v", job.ItemID, err)
 		}
 	}

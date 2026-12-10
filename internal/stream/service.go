@@ -41,8 +41,9 @@ const (
 	tokenQuery = "token"
 )
 
-// Service is the packaged-playback mechanism: the remux-only pack lane, the
-// media-token issuer/verifier, the token-gated /media serving surface, and the
+// Service is the packaged-playback mechanism: the pack lane (remux by
+// default, with the caller-requested transcode branch), the media-token
+// issuer/verifier, the token-gated /media serving surface, and the
 // playback-descriptor projection, in one injectable value (D-3/D-4/D-5/D-6).
 // Construct it as a literal; zero-valued knobs fall back to the locked
 // defaults (HeadChunk 600s, TokenTTL 4h, SegmentTime 4s, PackTimeout 2h,
@@ -89,6 +90,9 @@ type Service struct {
 // Layout names the build's audio layout (fix-tv-unblock-2): "single-variant"
 // (the muxed degenerate) or "rendition" (one variant per audio stream) —
 // layoutName at publish, threaded out for the success persist.
+// Mode names the build mode that produced the artifact ("remux" — the
+// default stream copy — or "transcode": the published record carries it so
+// the caller persists which machine ran, D2/D6).
 // A returned build is COMPLETE (its playlist ends with ENDLIST); a head-first
 // partial was published transiently mid-Pack and is observable only while the
 // run is in flight (INV-head-first).
@@ -97,6 +101,7 @@ type Build struct {
 	Nonce    string   `json:"nonce"`            // the build-nonce directory name
 	Codecs   []string `json:"codecs,omitempty"` // RFC 6381 strings; nil = uncomposable (fail-open)
 	Layout   string   `json:"layout,omitempty"` // "single-variant" | "rendition"; the success persist's layout key
+	Mode     string   `json:"mode"`             // "remux" | "transcode"; the build mode that produced the artifact
 }
 
 // idCharset guards every path segment resolved from an HTTP request or used to

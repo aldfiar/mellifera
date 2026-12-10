@@ -95,7 +95,7 @@ func TestDescriptorFileMissing(t *testing.T) {
 
 	t.Run("missing_file_answers_missing_without_play_url", func(t *testing.T) {
 		buf.Reset()
-		pb, err := playbackDescriptor(ctx, st, mediaSvc, func(string) error { return nil }, false, "gone-item")
+		pb, err := playbackDescriptor(ctx, st, mediaSvc, func(string, bool) error { return nil }, false, false, "gone-item", nil)
 		if err != nil {
 			t.Fatalf("playbackDescriptor(gone-item): %v", err)
 		}
@@ -120,7 +120,7 @@ func TestDescriptorFileMissing(t *testing.T) {
 
 	t.Run("missing_file_beats_live_cooldown_in_the_log", func(t *testing.T) {
 		buf.Reset()
-		pb, err := playbackDescriptor(ctx, st, mediaSvc, func(string) error { return nil }, false, "gone-cool-item")
+		pb, err := playbackDescriptor(ctx, st, mediaSvc, func(string, bool) error { return nil }, false, false, "gone-cool-item", nil)
 		if err != nil {
 			t.Fatalf("playbackDescriptor(gone-cool-item): %v", err)
 		}
@@ -139,7 +139,7 @@ func TestDescriptorFileMissing(t *testing.T) {
 
 	t.Run("present_file_keeps_todays_answer", func(t *testing.T) {
 		buf.Reset()
-		pb, err := playbackDescriptor(ctx, st, mediaSvc, func(string) error { return nil }, false, "present-item")
+		pb, err := playbackDescriptor(ctx, st, mediaSvc, func(string, bool) error { return nil }, false, false, "present-item", nil)
 		if err != nil {
 			t.Fatalf("playbackDescriptor(present-item): %v", err)
 		}
@@ -158,7 +158,7 @@ func TestDescriptorFileMissing(t *testing.T) {
 
 	t.Run("hls_answer_never_stats_the_source", func(t *testing.T) {
 		buf.Reset()
-		pb, err := playbackDescriptor(ctx, st, mediaSvc, func(string) error { return nil }, false, "stale-source-hls")
+		pb, err := playbackDescriptor(ctx, st, mediaSvc, func(string, bool) error { return nil }, false, false, "stale-source-hls", nil)
 		if err != nil {
 			t.Fatalf("playbackDescriptor(stale-source-hls): %v", err)
 		}

@@ -71,7 +71,7 @@ func TestPlaybackPrecheckHidden(t *testing.T) {
 	// The descriptor closure and the play stub both count their invocations —
 	// the heart of the test is that a hidden request NEVER reaches either.
 	pbCalls := 0
-	pb := func(context.Context, string) (Playback, error) {
+	pb := func(context.Context, string, []string) (Playback, error) {
 		pbCalls++
 		return Playback{
 			Mode:       "hls",

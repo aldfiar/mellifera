@@ -24,10 +24,11 @@ data class DecoderRow(
 )
 
 /**
- * The device facts the snapshot answers "old box?" with (5.11): identity,
- * versions, display, audio outputs, and the decoder table for video/hevc +
- * video/avc. Pure — on device [DeviceFactsCollector] builds it from
- * Build/MediaCodecList/Display; tests inject the values.
+ * The device facts the snapshot answers "old box?" with: identity,
+ * versions, display, audio outputs, and the decoder table over the
+ * [decoderMimes] families (video + audio). Pure — on device
+ * [DeviceFactsCollector] builds it from Build/MediaCodecList/Display; tests
+ * inject the values.
  */
 data class DeviceFacts(
     val model: String,
@@ -76,6 +77,142 @@ fun snapshotDetail(facts: DeviceFacts): String = buildString {
         appendLine()
         append(decoderLine(row))
     }
+}
+
+/**
+ * What the walk needs from one MediaCodecList entry — the seam that keeps
+ * the row mapping JVM-pure (MediaCodecInfo is framework-only, so tests feed
+ * synthetic [CodecProbe] lists instead of real ones).
+ */
+interface CodecProbe {
+    val name: String
+    val isEncoder: Boolean
+    val supportedTypes: List<String>
+    val hardware: Boolean
+
+    /** The per-mime capability facts; called only for a declared type. */
+    fun capabilitiesFor(mime: String): CapsProbe
+}
+
+/**
+ * The per-mime capability facts of one [CodecProbe]. Video dimensions are
+ * null on audio rows — the limits law reads hevc rows alone, so the nulls
+ * never bind a declaration.
+ */
+data class CapsProbe(
+    val secure: Boolean,
+    val maxWidth: Int? = null,
+    val maxHeight: Int? = null,
+    val maxFps: Int? = null,
+    /** Compact profile/level summary (codec-specific encodings). */
+    val profiles: String = "",
+)
+
+/**
+ * The mime families the decoder table walks: the video pair plus the audio
+ * families [mimeCodecTokens] maps. A mime outside the list never becomes a
+ * row, so this list is exactly the declaration's reach.
+ */
+val decoderMimes = listOf(
+    "video/hevc", "video/avc",
+    "audio/mp4a-latm", "audio/mpeg", "audio/ac3", "audio/eac3",
+    "audio/flac", "audio/opus", "audio/vorbis", "audio/vnd.dts",
+    "audio/vnd.dts.hd", "audio/truehd",
+)
+
+/**
+ * The decoder rows: the first non-encoder codec per mime family, hw/sw +
+ * secure flags, max supported resolution/fps where the codec exposes them,
+ * and a compact profile/level summary. Unknown mimes and missing families
+ * yield nothing (the omission law).
+ */
+fun decoderRows(
+    codecs: List<CodecProbe>,
+    mimes: List<String> = decoderMimes,
+): List<DecoderRow> = mimes.mapNotNull { mime ->
+    val probe = codecs.firstOrNull { candidate ->
+        !candidate.isEncoder && candidate.supportedTypes.any { it.equals(mime, true) }
+    } ?: return@mapNotNull null
+    val caps = probe.capabilitiesFor(mime)
+    DecoderRow(
+        mime = mime,
+        name = probe.name,
+        hardware = probe.hardware,
+        secure = caps.secure,
+        maxWidth = caps.maxWidth,
+        maxHeight = caps.maxHeight,
+        maxFps = caps.maxFps,
+        profiles = caps.profiles,
+    )
+}
+
+/**
+ * mime → caps codec token over the server's closed vocabulary. A mime
+ * outside the map is a fact the table cannot express — omitted, never
+ * guessed (the server endorses declared tokens verbatim, so under-declaring
+ * is the safe direction).
+ */
+private val mimeCodecTokens = mapOf(
+    "video/avc" to "h264",
+    "video/hevc" to "hevc",
+    "video/x-vnd.on2.vp8" to "vp8",
+    "video/x-vnd.on2.vp9" to "vp9",
+    "video/av01" to "av1",
+    "audio/mp4a-latm" to "aac",
+    "audio/mpeg" to "mp3",
+    "audio/ac3" to "ac3",
+    "audio/eac3" to "eac3",
+    "audio/flac" to "flac",
+    "audio/opus" to "opus",
+    "audio/vorbis" to "vorbis",
+    "audio/vnd.dts" to "dts",
+    "audio/vnd.dts.hd" to "dts",
+    "audio/truehd" to "truehd",
+)
+
+/** Emission order for codec tokens — the server vocabulary's own order —
+ * so the string is stable across calls, tables, and app versions. */
+private val codecTokenOrder = listOf(
+    "h264", "hevc", "vp8", "vp9", "av1",
+    "aac", "mp3", "ac3", "eac3", "flac", "opus", "vorbis", "dts", "truehd",
+)
+
+/**
+ * The decoder facts as one caps declaration: the comma-joined token string
+ * the playback verbs' caps query parameter carries (the server splits on
+ * commas and parses over its closed vocabulary). Pure — snapshot in, token
+ * string out; no Android framework types, JVM-testable.
+ *
+ * The declaration law is omission: only what the table proves is declared.
+ * Containers are Media3's progressive extractors (mp4 + matroska always;
+ * webm only while a vp8/vp9 decoder row backs it). Codec tokens come from
+ * the rows' mimes. The limits ride the hevc rows alone and render the
+ * BINDING minimum — max-width/max-height are the smallest ceilings across
+ * every row that claims hevc (a 4K row beside a 1080p row honestly declares
+ * 1920), and profiles render each row's profile/level entries verbatim,
+ * deduplicated in first-seen order. The containers alone survive a table
+ * that proves no codecs (the extractors are Media3 compile-time facts, not
+ * decoder-table facts); the caller sends the string only when non-empty.
+ */
+fun capsTokens(facts: DeviceFacts): String {
+    val codecTokens = facts.decoders
+        .mapNotNull { mimeCodecTokens[it.mime.lowercase()] }
+        .toSet()
+    val tokens = buildList {
+        add("mp4")
+        add("matroska")
+        if (codecTokens.any { it == "vp8" || it == "vp9" }) add("webm")
+        addAll(codecTokenOrder.filter { it in codecTokens })
+        val hevcRows = facts.decoders.filter { mimeCodecTokens[it.mime.lowercase()] == "hevc" }
+        hevcRows.mapNotNull { it.maxWidth }.minOrNull()?.let { add("max-width=$it") }
+        hevcRows.mapNotNull { it.maxHeight }.minOrNull()?.let { add("max-height=$it") }
+        hevcRows.flatMap { it.profiles.split(',') }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .forEach { add("profiles=$it") }
+    }
+    return tokens.joinToString(",")
 }
 
 /**

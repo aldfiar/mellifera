@@ -34,9 +34,11 @@ fun errorJson(code: String, message: String): String =
  * Api/Retrofit/OkHttp stack, no fake in the wire path.
  */
 fun productionTransport(api: Api): PlaybackTransport = object : PlaybackTransport {
-    override suspend fun playback(itemId: String) = api.service.playback(itemId)
-    override suspend fun play(itemId: String, isRetry: Boolean) =
-        api.service.play(itemId, PlayRequest(isRetry))
+    override suspend fun playback(itemId: String, caps: String?) =
+        api.service.playback(itemId, caps)
+
+    override suspend fun play(itemId: String, isRetry: Boolean, caps: String?) =
+        api.service.play(itemId, PlayRequest(isRetry), caps)
 
     override suspend fun progress(itemId: String) = api.service.progress(itemId)
     override suspend fun putProgress(itemId: String, request: ProgressRequest) =

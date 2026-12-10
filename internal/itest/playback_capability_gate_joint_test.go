@@ -87,11 +87,11 @@ type gateDescriptor struct {
 func gateNewQueue(t *testing.T, w *pbWorld) *enrich.Queue {
 	t.Helper()
 	deps := enrich.Deps{Store: w.st, Modules: w.reg, Plugins: w.mgr}
-	deps.PackItem = func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string) (pack.PackOutcome, error) {
+	deps.PackItem = func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string, transcode bool) (pack.PackOutcome, error) {
 		if gate := stream.PackGate(ffprobe, w.media.OptInCodecs); gate != stream.GateOpen {
 			return pack.PackOutcome{}, refusal.PolicyRefusal{Reason: string(gate)}
 		}
-		build, err := w.media.Pack(ctx, itemID, absPath, ffprobe, voiceovers)
+		build, err := w.media.Pack(ctx, itemID, absPath, ffprobe, voiceovers, transcode)
 		return pack.PackOutcome{Playlist: build.Playlist, Nonce: build.Nonce, Codecs: build.Codecs, Layout: build.Layout}, err
 	}
 	q := enrich.NewQueue(deps, enrich.QueueConfig{Workers: 2, Backoff: time.Millisecond})
@@ -107,12 +107,12 @@ func gateNewQueue(t *testing.T, w *pbWorld) *enrich.Queue {
 // the Play closure (main.go's retryFailedPack in miniature — the knob-off
 // branch the refusal leg rides). Returns the server's base URL; w.client
 // drives it like any other real server.
-func gateNewServer(t *testing.T, w *pbWorld, enqueue func(string) error) string {
+func gateNewServer(t *testing.T, w *pbWorld, enqueue func(string, bool) error) string {
 	t.Helper()
 	apiH := api.New(api.Deps{
 		AdminToken: w.token,
 		Store:      w.st,
-		Playback: func(ctx context.Context, itemID string) (api.Playback, error) {
+		Playback: func(ctx context.Context, itemID string, _ []string) (api.Playback, error) {
 			row, err := w.st.GetItem(ctx, itemID, access.System())
 			if err != nil {
 				return api.Playback{}, err
@@ -121,14 +121,14 @@ func gateNewServer(t *testing.T, w *pbWorld, enqueue func(string) error) string 
 			if err := json.Unmarshal(row.Document, &doc); err != nil {
 				return api.Playback{}, err
 			}
-			mode, state, playURL, sections, voiceovers, stateReason, codecs, _, _ := w.media.Describe(itemID, doc)
+			mode, state, playURL, sections, voiceovers, stateReason, codecs, _, _ := w.media.Describe(itemID, doc, stream.Caps{})
 			tok, _ := w.media.Issue(itemID, time.Now())
 			// decision_log.go's playbackDescriptor shape, minus the package-main
 			// log line — Codecs rides (the pre-gate harness mirror predates the
 			// field and drops it; the production closure carries it).
 			return api.Playback{Mode: mode, State: state, PlayURL: playURL, StateReason: stateReason, Codecs: codecs, Sections: sections, Voiceovers: voiceovers, Token: tok}, nil
 		},
-		Play: func(ctx context.Context, itemID string, retry bool, _ *float64) (bool, error) {
+		Play: func(ctx context.Context, itemID string, _ []string, retry bool, _ *float64) (bool, error) {
 			row, err := w.st.GetItem(ctx, itemID, access.System())
 			if err != nil {
 				return false, err // sql.ErrNoRows → 404 at the handler
@@ -146,7 +146,7 @@ func gateNewServer(t *testing.T, w *pbWorld, enqueue func(string) error) string 
 			if gate := stream.PackGate(ff, w.media.OptInCodecs); gate != stream.GateOpen {
 				return false, refusal.PlayRefusal{Reason: string(gate)}
 			}
-			if err := enqueue(itemID); err != nil {
+			if err := enqueue(itemID, false); err != nil { // the remux default — these legs pin the remux laws
 				return false, err
 			}
 			return true, nil
@@ -471,7 +471,7 @@ func TestPlaybackCapabilityGateJoint(t *testing.T) {
 
 	// --- (a) end-to-end codecs: the real lane publishes; record ≡
 	// projection ≡ artifact -----------------------------------------------
-	if err := enqueue(e01.ID); err != nil {
+	if err := enqueue(e01.ID, false); err != nil {
 		t.Fatalf("enqueue pack %s: %v", e01.ID, err)
 	}
 	streams := pbAwaitStreams(t, w.st, e01.ID, "complete", 60*time.Second)
@@ -522,7 +522,7 @@ func TestPlaybackCapabilityGateJoint(t *testing.T) {
 	// --- (b) retention: the repack drives the real lane; the fresh build
 	// publishes and the superseded build stays on disk and serves -----------
 	oldPlayURL := d.PlayURL
-	if err := enqueue(e01.ID); err != nil {
+	if err := enqueue(e01.ID, false); err != nil {
 		t.Fatalf("enqueue repack %s: %v", e01.ID, err)
 	}
 	pbAwaitIdle(t, q, 60*time.Second) // the repack drained AND persisted (persist precedes idle)

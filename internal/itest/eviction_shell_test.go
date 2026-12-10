@@ -311,7 +311,7 @@ func evBudget(ctx context.Context, st *store.Store, root string, budgetBytes int
 // ride the real ValidateBuild verdict into the real Repacks judge; a
 // suppressed item's repack skips ahead of the pack gate, exactly the
 // composition's consult order.
-func evIntegrity(ctx context.Context, st *store.Store, root string, media *stream.Service, enqueue func(string) error, sup *evSuppression) {
+func evIntegrity(ctx context.Context, st *store.Store, root string, media *stream.Service, enqueue func(string, bool) error, sup *evSuppression) {
 	idDirs, err := os.ReadDir(root)
 	if err != nil {
 		return
@@ -346,7 +346,7 @@ func evIntegrity(ctx context.Context, st *store.Store, root string, media *strea
 		if gates[job.ItemID] != stream.GateOpen {
 			continue
 		}
-		if err := enqueue(job.ItemID); err != nil {
+		if err := enqueue(job.ItemID, false); err != nil { // the integrity repack rides the remux default
 			continue
 		}
 	}
@@ -355,14 +355,14 @@ func evIntegrity(ctx context.Context, st *store.Store, root string, media *strea
 // evSweep mirrors newSweep's pass order — frontier (demotion riding the same
 // pass), retention, budget, integrity — over the real policy and the real
 // enqueue seam. Returned jobs/fronted are the caller's assertions.
-func evSweep(ctx context.Context, st *store.Store, media *stream.Service, root string, enqueue func(string) error, budgetBytes int64, sup *evSuppression) ([]orchestrator.Job, map[string]bool) {
+func evSweep(ctx context.Context, st *store.Store, media *stream.Service, root string, enqueue func(string, bool) error, budgetBytes int64, sup *evSuppression) ([]orchestrator.Job, map[string]bool) {
 	in, err := evFrontierIn(ctx, st, root, budgetBytes, sup.snapshot())
 	if err != nil {
 		return nil, nil
 	}
 	jobs, fronted, demote := orchestrator.Frontier(in)
 	for _, job := range jobs {
-		if err := enqueue(job.ItemID); err != nil {
+		if err := enqueue(job.ItemID, false); err != nil { // the frontier never encodes — remux default
 			break
 		}
 	}
@@ -425,8 +425,8 @@ func evResetNone(ctx context.Context, st *store.Store, itemID, nonce string, dem
 // seam the composition hands in — main.go hands EnqueuePackUrgentRepack. The
 // stale-build leg is unreachable in the fixture (the doc never carries a
 // complete state with an old master version at play time).
-func evPlayClosure(st *store.Store, enqueue func(string) error, sup *evSuppression) func(context.Context, string, bool, *float64) (bool, error) {
-	return func(ctx context.Context, itemID string, _ bool, _ *float64) (bool, error) {
+func evPlayClosure(st *store.Store, enqueue func(string, bool) error, sup *evSuppression) func(context.Context, string, []string, bool, *float64) (bool, error) {
+	return func(ctx context.Context, itemID string, _ []string, _ bool, _ *float64) (bool, error) {
 		row, err := st.GetItem(ctx, itemID, access.System())
 		if err != nil {
 			return false, err
@@ -435,7 +435,7 @@ func evPlayClosure(st *store.Store, enqueue func(string) error, sup *evSuppressi
 		if !orchestrator.OnPlay(pbEpisode(row, evCooldowns(ctx, st)), time.Now()) {
 			return false, nil
 		}
-		if err := enqueue(itemID); err != nil {
+		if err := enqueue(itemID, false); err != nil { // the remux default — these joints pin the remux laws
 			return false, nil
 		}
 		return true, nil

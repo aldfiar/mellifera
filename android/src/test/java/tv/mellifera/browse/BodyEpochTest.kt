@@ -114,11 +114,11 @@ class BodyEpochTest {
         override suspend fun episodes(seriesId: String): ItemsResponse =
             serve("episodes:$seriesId")
 
-        override suspend fun playback(itemId: String): PlaybackDescriptor =
+        override suspend fun playback(itemId: String, caps: String?): PlaybackDescriptor =
             serve("playback:$itemId")
 
         override suspend fun item(itemId: String): ItemResponse = serve("item:$itemId")
-        override suspend fun play(itemId: String, body: PlayRequest): PlayResponse =
+        override suspend fun play(itemId: String, body: PlayRequest, caps: String?): PlayResponse =
             serve("play:$itemId")
 
         override suspend fun progress(itemId: String): ProgressDto =

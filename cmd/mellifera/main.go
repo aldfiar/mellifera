@@ -417,15 +417,17 @@ func main() {
 	// /media surface records every served build read here, and the sweep's
 	// passes consult it (see servedIndex).
 	serveIdx := newServedIndex()
-	scanDeps.Enrich.PackItem = func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string) (pack.PackOutcome, error) {
+	scanDeps.Enrich.PackItem = func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string, transcode bool) (pack.PackOutcome, error) {
 		// Job-start gate line (pack-manifest-audio D7): ONE "pack: gate" line
 		// per pack job, before Pack; on a refusal the PolicyRefusal ends the
 		// flow with no publish line (the persisted failed state is enrich's).
+		// Stays knob-free (capability-driven-serving D6 precedent): the line
+		// never reads the transcode knob.
 		logPackGate(itemID, ffprobe, stream.PackGate(ffprobe, mediaSvc.OptInCodecs))
-		if err := packGateRefusal(ffprobe, mediaSvc.OptInCodecs); err != nil {
+		if err := packGateRefusal(ffprobe, mediaSvc.OptInCodecs, transcode, cfg.streamTranscode); err != nil {
 			return pack.PackOutcome{}, err
 		}
-		build, err := mediaSvc.Pack(ctx, itemID, absPath, ffprobe, voiceovers)
+		build, err := mediaSvc.Pack(ctx, itemID, absPath, ffprobe, voiceovers, transcode)
 		return pack.PackOutcome{Playlist: build.Playlist, Nonce: build.Nonce, Codecs: build.Codecs, Layout: build.Layout}, err
 	}
 	// Client-relayed-fetch (D2/D4/D5): the enrich Relay, built BEFORE NewQueue
@@ -538,8 +540,8 @@ func main() {
 		// The lazy re-heal's seam is the EXPLICIT-repack entry — the legacy
 		// builds it re-fronts are complete BY DESIGN and must bypass the
 		// drain-time absorption.
-		Playback: func(ctx context.Context, itemID string) (api.Playback, error) {
-			return playbackDescriptor(ctx, st, mediaSvc, enrichQueue.EnqueuePackRepack, cfg.optInCodecs, itemID)
+		Playback: func(ctx context.Context, itemID string, caps []string) (api.Playback, error) {
+			return playbackDescriptor(ctx, st, mediaSvc, enrichQueue.EnqueuePackRepack, cfg.optInCodecs, cfg.streamTranscode, itemID, caps)
 		},
 		// Play verb (D-7 — the ONLY playback mutation): both packs ride the
 		// PREFERRED lane (eviction D4) through the EXPLICIT-repack entry —
@@ -548,7 +550,7 @@ func main() {
 		// leg serves complete + stale-master items BY DESIGN; background
 		// dispatch keeps the absorbing EnqueuePack. Carries the eviction
 		// re-arm (eviction D3 — see newPlayClosure).
-		Play: newPlayClosure(st, enrichQueue.EnqueuePackUrgentRepack, cfg.optInCodecs, suppress),
+		Play: newPlayClosure(st, enrichQueue.EnqueuePackUrgentRepack, mediaSvc, cfg.streamTranscode, suppress),
 		// Watch-event seam, fanned out (continue-nextup-media D-1..D-4 +
 		// recommendation-sorting D4): leg 1 the debounced thumbnail re-grab;
 		// leg 2 the watch detector (idempotent watched_items insert at ≥ 90%)
@@ -810,6 +812,7 @@ type config struct {
 	mediaSecret       []byte
 	orchBudgetGB      int
 	optInCodecs       bool
+	streamTranscode   bool
 	adminToken        string
 	baseScannerPath   string
 	serialScannerPath string
@@ -856,7 +859,12 @@ func loadConfig() config {
 		// Opt-in codec knob (D-2's env surface, default off — the locked
 		// default): false folds HEVC/AC-3 to direct_only, true makes them
 		// packable.
-		optInCodecs:       envBool("MELLIFERA_STREAM_OPT_IN_CODECS", false),
+		optInCodecs: envBool("MELLIFERA_STREAM_OPT_IN_CODECS", false),
+		// Transcode knob (capability-driven-serving D4, default off — the
+		// locked default): gates ONLY the serve-and-ratchet arm — the
+		// capability-triggered transcode build — never the opt-in codec
+		// knob's remux packability.
+		streamTranscode:   envBool("MELLIFERA_STREAM_TRANSCODE", false),
 		adminToken:        adminToken,
 		baseScannerPath:   envOr("MELLIFERA_BASE_SCANNER", "bin/base-scanner"),
 		serialScannerPath: envOr("MELLIFERA_SERIAL_SCANNER", "bin/serial-scanner"),

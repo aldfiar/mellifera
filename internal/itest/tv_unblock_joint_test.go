@@ -131,7 +131,7 @@ func tvuServer(t *testing.T, w *pbWorld) string {
 	apiH := api.New(api.Deps{
 		AdminToken: w.token,
 		Store:      w.st,
-		Playback: func(ctx context.Context, itemID string) (api.Playback, error) {
+		Playback: func(ctx context.Context, itemID string, _ []string) (api.Playback, error) {
 			row, err := w.st.GetItem(ctx, itemID, access.System())
 			if err != nil {
 				return api.Playback{}, err // sql.ErrNoRows → 404 at the handler
@@ -140,7 +140,7 @@ func tvuServer(t *testing.T, w *pbWorld) string {
 			if err := json.Unmarshal(row.Document, &doc); err != nil {
 				return api.Playback{}, err
 			}
-			mode, state, playURL, sections, voiceovers, stateReason, codecs, _, layout := w.media.Describe(itemID, doc)
+			mode, state, playURL, sections, voiceovers, stateReason, codecs, _, layout := w.media.Describe(itemID, doc, stream.Caps{})
 			tok, _ := w.media.Issue(itemID, time.Now())
 			return api.Playback{
 				Mode: mode, State: state, PlayURL: playURL, StateReason: stateReason,
@@ -179,7 +179,7 @@ func TestTvUnblockJoint(t *testing.T) {
 		map[string]any{"state": stream.StateNone})
 
 	// --- the real pack: enqueue → the lane's success persist -----------------
-	if err := enqueue("tvu_a"); err != nil {
+	if err := enqueue("tvu_a", false); err != nil {
 		t.Fatalf("enqueue tvu_a: %v", err)
 	}
 	streams := pbAwaitStreams(t, w.st, "tvu_a", stream.StateComplete, 60*time.Second)

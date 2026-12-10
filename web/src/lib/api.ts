@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ItemDocument } from "@/lib/document";
 import { clearDeviceToken, clearToken, getBearerToken, getToken } from "@/lib/auth";
+import { playerCaps } from "@/lib/playerCaps";
+
+// capsSuffix — the additive capability query for the playback verbs
+// ("?caps=…", tokens from the once-per-session probe memo) or "" when the
+// device answers no probe — the parameterless request is byte-identical to
+// the pre-caps wire. An additive declaration only: it feeds the server's
+// client-relative honesty projection, it never gates what the SPA renders.
+function capsSuffix(): string {
+  const caps = playerCaps();
+  return caps ? `?caps=${encodeURIComponent(caps)}` : "";
+}
 
 // TS mirrors of the Go wire DTOs (internal/api/handlers.go). Field names match
 // the JSON tags EXACTLY (module_id, not moduleId) — these ARE the JSON shape;
@@ -1625,7 +1636,7 @@ export function descriptorInstanceId(d: PlaybackDescriptor): string {
 // cookie-less fallback. An unknown item 404s with the canonical not_found
 // body (surfaced as ApiError{code:"not_found"}).
 export async function getPlayback(id: string): Promise<PlaybackDescriptor> {
-  return apiRequest<PlaybackDescriptor>(ENDPOINTS.playback(id));
+  return apiRequest<PlaybackDescriptor>(ENDPOINTS.playback(id) + capsSuffix());
 }
 
 // playItem — POST /api/v1/items/{id}/play (handlers.go itemPlay, D-7: the
@@ -1639,7 +1650,7 @@ export async function playItem(
   id: string,
   req: { retry?: boolean } = {},
 ): Promise<PlayResponse> {
-  return apiRequest<PlayResponse>(ENDPOINTS.play(id), {
+  return apiRequest<PlayResponse>(ENDPOINTS.play(id) + capsSuffix(), {
     method: "POST",
     body: req as unknown as BodyInit,
   });

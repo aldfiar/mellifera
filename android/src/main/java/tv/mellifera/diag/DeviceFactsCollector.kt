@@ -38,35 +38,36 @@ fun collectDeviceFacts(context: Context): DeviceFacts {
 }
 
 /**
- * The decoder table for video/hevc + video/avc (5.11): the first codec per
- * mime, hw/sw + secure flags, max supported resolution/fps, and a compact
- * profile/level summary (capped — the full enum list is noise at this
- * bound).
+ * The framework side of the decoder table: adapts every MediaCodecList
+ * entry onto the pure [CodecProbe] seam and hands the row mapping to
+ * [decoderRows] over the full [decoderMimes] family list (video + audio).
  */
 private fun decoderTable(): List<DecoderRow> {
-    val codecs = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
-    return listOf("video/hevc", "video/avc").mapNotNull { mime ->
-        val info = codecs.firstOrNull { candidate ->
-            candidate.isEncoder.not() && candidate.supportedTypes.any { it.equals(mime, true) }
-        } ?: return@mapNotNull null
-        val caps = info.getCapabilitiesForType(mime)
+    val codecs = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.map { it.probe() }
+    return decoderRows(codecs)
+}
+
+private fun MediaCodecInfo.probe(): CodecProbe = object : CodecProbe {
+    override val name = canonicalName
+    override val isEncoder = this@probe.isEncoder
+    override val supportedTypes = this@probe.supportedTypes.toList()
+    override val hardware = isHardwareAccelerated
+
+    override fun capabilitiesFor(mime: String): CapsProbe {
+        val caps = getCapabilitiesForType(mime)
         val video = caps.videoCapabilities
-        val profiles = caps.profileLevels
-            .take(PROFILE_ENTRIES_MAX)
-            .joinToString(",") { "${it.profile}/${it.level}" }
-        DecoderRow(
-            mime = mime,
-            name = info.canonicalName,
-            hardware = info.isHardwareAccelerated,
-            // No public isSecure() — the FEATURE_SecurePlayback capability is
-            // the public posture of the same fact.
+        return CapsProbe(
+            // No public isSecure() — the FEATURE_SecurePlayback capability
+            // is the public posture of the same fact.
             secure = caps.isFeatureSupported(
                 MediaCodecInfo.CodecCapabilities.FEATURE_SecurePlayback,
             ),
-            maxWidth = video.supportedWidths.upper,
-            maxHeight = video.supportedHeights.upper,
-            maxFps = video.supportedFrameRates.upper,
-            profiles = profiles,
+            maxWidth = video?.supportedWidths?.upper,
+            maxHeight = video?.supportedHeights?.upper,
+            maxFps = video?.supportedFrameRates?.upper,
+            profiles = caps.profileLevels
+                .take(PROFILE_ENTRIES_MAX)
+                .joinToString(",") { "${it.profile}/${it.level}" },
         )
     }
 }

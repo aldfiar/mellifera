@@ -31,12 +31,16 @@ type Deps struct {
 	// keeping api free of plugin/enrich imports (INV2). Nil-safe: 503.
 	Status func(ctx context.Context) (AdminStatus, error)
 	// Playback is the read-only descriptor closure (packaged-playback D-7).
-	// Nil-safe: 503, mirroring Status.
-	Playback func(ctx context.Context, itemID string) (Playback, error)
+	// caps carries the request's comma-split capability tokens verbatim —
+	// raw, unvalidated pass-through (INV1: the api layer stays
+	// stream-ignorant; the domain closure owns the vocabulary). Nil-safe:
+	// 503, mirroring Status.
+	Playback func(ctx context.Context, itemID string, caps []string) (Playback, error)
 	// Play is the ONLY playback mutation closure (D-7): retry re-enqueues a
-	// failed run; fromSeconds is a reserved v1 no-op. Nil-safe: 503;
+	// failed run; fromSeconds is a reserved v1 no-op. caps is the same raw
+	// token pass-through as Playback. Nil-safe: 503;
 	// sql.ErrNoRows surfaces as 404.
-	Play func(ctx context.Context, itemID string, retry bool, fromSeconds *float64) (queued bool, err error)
+	Play func(ctx context.Context, itemID string, caps []string, retry bool, fromSeconds *float64) (queued bool, err error)
 	// ModulePresentation is the module presentation closure (element-pages
 	// 3.4; widened per plugin-title-enrichment D5): libraryID is the gate
 	// scope. Nil-safe — the additive `module` wire block omits; error → 500.

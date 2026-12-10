@@ -65,20 +65,29 @@ type packRecord struct {
 	itemID, absPath string
 	ffprobe         map[string]any
 	voiceovers      []string
+	transcode       bool
 	calls           int32
 }
 
 // packSeam returns a Deps.PackItem func-field over the record: it counts calls,
 // captures its inputs, sleeps delay, and returns outcome/err.
-func packSeam(rec *packRecord, delay time.Duration, outcome pack.PackOutcome, err error) func(context.Context, string, string, map[string]any, []string) (pack.PackOutcome, error) {
-	return func(_ context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string) (pack.PackOutcome, error) {
+func packSeam(rec *packRecord, delay time.Duration, outcome pack.PackOutcome, err error) func(context.Context, string, string, map[string]any, []string, bool) (pack.PackOutcome, error) {
+	return func(_ context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string, transcode bool) (pack.PackOutcome, error) {
 		atomic.AddInt32(&rec.calls, 1)
-		rec.itemID, rec.absPath, rec.ffprobe, rec.voiceovers = itemID, absPath, ffprobe, voiceovers
+		rec.itemID, rec.absPath, rec.ffprobe, rec.voiceovers, rec.transcode = itemID, absPath, ffprobe, voiceovers, transcode
 		if delay > 0 {
 			time.Sleep(delay)
 		}
 		return outcome, err
 	}
+}
+
+// modeInt maps the payload flag onto an atomic-comparable int (1 = transcode).
+func modeInt(b bool) int32 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // TestStreamsLane is the spec floor for "Packaging work rides the enrichment
@@ -95,7 +104,7 @@ func TestStreamsLane(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{Playlist: "/media/i_pack_ok/ab12cd34/index.m3u8", Nonce: "ab12cd34"}, nil)}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_ok", false)
+		q.workStreams(ctx, "i_pack_ok", false, false)
 
 		st := streamsState(t, s, "i_pack_ok", "complete", time.Second)
 		if st["playlist"] != "/media/i_pack_ok/ab12cd34/index.m3u8" || st["nonce"] != "ab12cd34" {
@@ -145,7 +154,7 @@ func TestStreamsLane(t *testing.T) {
 			Nonce:    "ab12cd34",
 			Codecs:   []string{"avc1.640029", "mp4a.40.2"},
 		}, nil)}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_cdc", false)
+		q.workStreams(ctx, "i_pack_cdc", false, false)
 
 		st := streamsState(t, s, "i_pack_cdc", "complete", time.Second)
 		got, ok := st["codecs"].([]any)
@@ -169,7 +178,7 @@ func TestStreamsLane(t *testing.T) {
 			Nonce:    "ab12cd34",
 			Layout:   "rendition",
 		}, nil)}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_layout", false)
+		q.workStreams(ctx, "i_pack_layout", false, false)
 
 		st := streamsState(t, s, "i_pack_layout", "complete", time.Second)
 		if st["layout"] != "rendition" {
@@ -201,7 +210,7 @@ func TestStreamsLane(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{Playlist: "/p", Nonce: "n"}, nil)}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_vo", false)
+		q.workStreams(ctx, "i_pack_vo", false, false)
 
 		// Only the episode-linked AUDIO sidecars pass, in document order, as
 		// absolute paths derived from the episode's stored facts — the
@@ -228,7 +237,7 @@ func TestStreamsLane(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{}, errors.New("ffmpeg exploded"))}, QueueConfig{Backoff: time.Millisecond})
-		q.workStreams(ctx, "i_pack_fail", false)
+		q.workStreams(ctx, "i_pack_fail", false, false)
 
 		st := streamsState(t, s, "i_pack_fail", "failed", time.Second)
 		if st["failed_at"] == "" {
@@ -244,7 +253,7 @@ func TestStreamsLane(t *testing.T) {
 		}
 		// A repeated failure shortly after must NOT double the cooldown (the
 		// play-time retry re-enqueues; doubling would punish explicit retries).
-		q.workStreams(ctx, "i_pack_fail", false)
+		q.workStreams(ctx, "i_pack_fail", false, false)
 		row2 := packLedgerRow(t, s, "i_pack_fail")
 		if !row2.NextEligibleAt.Equal(row.NextEligibleAt) {
 			t.Fatalf("second failure NextEligibleAt = %v, first = %v (cooldown must stay flat)", row2.NextEligibleAt, row.NextEligibleAt)
@@ -274,7 +283,7 @@ func TestStreamsLane(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				q.workStreams(ctx, "i_pack_lease", false)
+				q.workStreams(ctx, "i_pack_lease", false, false)
 			}()
 		}
 		close(start)
@@ -293,7 +302,7 @@ func TestStreamsLane(t *testing.T) {
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 120*time.Millisecond, pack.PackOutcome{Playlist: "/p", Nonce: "n"}, nil)}, QueueConfig{LeaseTTL: 40 * time.Millisecond})
 
 		done := make(chan struct{})
-		go func() { defer close(done); q.workStreams(ctx, "i_pack_renew", false) }()
+		go func() { defer close(done); q.workStreams(ctx, "i_pack_renew", false, false) }()
 		time.Sleep(70 * time.Millisecond) // the run has outlived one TTL; renewal must have kept it alive
 		if q.leases.acquire("i_pack_renew", "other", time.Minute) {
 			t.Fatal("acquire succeeded mid-run — a live long run was treated as dead (renewal broken)")
@@ -309,7 +318,7 @@ func TestStreamsLane(t *testing.T) {
 		libID, _ := s.CreateLibrary(ctx, "tv", filepath.Join(t.TempDir(), "lib"), "TV")
 		before := streamsItem(t, s, libID, "i_pack_off")
 		q := NewQueue(Deps{Store: s, Modules: reg}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_off", false) // nil PackItem: no panic, no write
+		q.workStreams(ctx, "i_pack_off", false, false) // nil PackItem: no panic, no write
 		it := mustGetItem(t, s, "i_pack_off")
 		var doc map[string]any
 		_ = json.Unmarshal(it.Document, &doc)
@@ -337,10 +346,59 @@ func TestStreamsLane(t *testing.T) {
 			t.Fatalf("Start: %v", err)
 		}
 		defer q.Stop()
-		if err := q.EnqueuePack("i_pack_q"); err != nil {
+		if err := q.EnqueuePack("i_pack_q", false); err != nil {
 			t.Fatalf("EnqueuePack: %v", err)
 		}
 		streamsState(t, s, "i_pack_q", "complete", 2*time.Second)
+	})
+
+	// The payload flag (capability-driven-serving D-2) reaches the PackItem
+	// seam verbatim: false is the remux default, true the transcode build —
+	// through the direct driver and through a real enqueue -> drain alike.
+	t.Run("payload_flag_delivered_verbatim", func(t *testing.T) {
+		s, reg := queueTestStore(t)
+		libID, _ := s.CreateLibrary(ctx, "tv", filepath.Join(t.TempDir(), "lib"), "TV")
+		streamsItem(t, s, libID, "i_pack_remux")
+		streamsItem(t, s, libID, "i_pack_tc")
+		streamsItem(t, s, libID, "i_pack_lane_tc")
+
+		var remuxMode, tcMode int32
+		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: func(_ context.Context, itemID, _ string, _ map[string]any, _ []string, transcode bool) (pack.PackOutcome, error) {
+			switch itemID {
+			case "i_pack_remux":
+				atomic.StoreInt32(&remuxMode, modeInt(transcode))
+			case "i_pack_tc":
+				atomic.StoreInt32(&tcMode, modeInt(transcode))
+			}
+			return pack.PackOutcome{Playlist: "/media/" + itemID + "/n/index.m3u8", Nonce: "n"}, nil
+		}}, QueueConfig{})
+		q.workStreams(ctx, "i_pack_remux", false, false)
+		q.workStreams(ctx, "i_pack_tc", false, true)
+		if atomic.LoadInt32(&remuxMode) != 0 || atomic.LoadInt32(&tcMode) != 1 {
+			t.Fatalf("driver-delivered modes = remux %d transcode %d, want 0 and 1", atomic.LoadInt32(&remuxMode), atomic.LoadInt32(&tcMode))
+		}
+
+		// The same verbatim law through a real enqueue on the shared buffer.
+		var laneCalls, laneMode int32
+		q.deps.PackItem = func(_ context.Context, itemID, _ string, _ map[string]any, _ []string, transcode bool) (pack.PackOutcome, error) {
+			if itemID == "i_pack_lane_tc" {
+				atomic.AddInt32(&laneCalls, 1)
+				atomic.StoreInt32(&laneMode, modeInt(transcode))
+			}
+			return pack.PackOutcome{Playlist: "/media/" + itemID + "/n/index.m3u8", Nonce: "n"}, nil
+		}
+		q.resolve = mapResolver{}.resolver()
+		if err := q.Start(ctx); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer q.Stop()
+		if err := q.EnqueuePack("i_pack_lane_tc", true); err != nil {
+			t.Fatalf("EnqueuePack: %v", err)
+		}
+		streamsState(t, s, "i_pack_lane_tc", "complete", 2*time.Second)
+		if atomic.LoadInt32(&laneCalls) != 1 || atomic.LoadInt32(&laneMode) != 1 {
+			t.Fatalf("lane-delivered calls=%d mode=%d, want exactly one transcode build", atomic.LoadInt32(&laneCalls), atomic.LoadInt32(&laneMode))
+		}
 	})
 }
 
@@ -363,7 +421,7 @@ func TestPackPolicyRefusal(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{}, refusal.PolicyRefusal{Reason: "codec_not_opted_in"})}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_policy", false)
+		q.workStreams(ctx, "i_pack_policy", false, false)
 
 		st := streamsState(t, s, "i_pack_policy", "failed", time.Second)
 		// The reason is the BARE gate token — the descriptor's own
@@ -390,7 +448,7 @@ func TestPackPolicyRefusal(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{}, errors.New("ffmpeg exploded"))}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_realfail", false)
+		q.workStreams(ctx, "i_pack_realfail", false, false)
 
 		streamsState(t, s, "i_pack_realfail", "failed", time.Second)
 		packLedgerRow(t, s, "i_pack_realfail") // fails the test when absent
@@ -402,14 +460,14 @@ func TestPackPolicyRefusal(t *testing.T) {
 		streamsItem(t, s, libID, "i_pack_heal")
 
 		refused := true
-		pack := func(context.Context, string, string, map[string]any, []string) (pack.PackOutcome, error) {
+		pack := func(context.Context, string, string, map[string]any, []string, bool) (pack.PackOutcome, error) {
 			if refused {
 				return pack.PackOutcome{}, refusal.PolicyRefusal{Reason: "codec_not_opted_in"}
 			}
 			return pack.PackOutcome{Playlist: "/media/i_pack_heal/n1/index.m3u8", Nonce: "n1"}, nil
 		}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: pack}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_heal", false)
+		q.workStreams(ctx, "i_pack_heal", false, false)
 		streamsState(t, s, "i_pack_heal", "failed", time.Second)
 
 		// Knob on: no ledger row exists, so the frontier's CoolUntil is zero
@@ -420,7 +478,7 @@ func TestPackPolicyRefusal(t *testing.T) {
 			t.Fatalf("Start: %v", err)
 		}
 		defer q.Stop()
-		if err := q.EnqueuePack("i_pack_heal"); err != nil {
+		if err := q.EnqueuePack("i_pack_heal", false); err != nil {
 			t.Fatalf("EnqueuePack: %v", err)
 		}
 		st := streamsState(t, s, "i_pack_heal", "complete", 2*time.Second)
@@ -500,7 +558,7 @@ func TestStreamsMasterMarker(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{Playlist: "/media/i_master_ok/ab12cd34/index.m3u8", Nonce: "ab12cd34"}, nil)}, QueueConfig{})
-		q.workStreams(ctx, "i_master_ok", false)
+		q.workStreams(ctx, "i_master_ok", false, false)
 
 		st := streamsState(t, s, "i_master_ok", "complete", time.Second)
 		// The stored doc round-trips through JSON: the written constant reads
@@ -518,11 +576,11 @@ func TestStreamsMasterMarker(t *testing.T) {
 		streamsItem(t, s, libID, "i_master_refuse")
 
 		qFail := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(&packRecord{}, 0, pack.PackOutcome{}, errors.New("ffmpeg exploded"))}, QueueConfig{Backoff: time.Millisecond})
-		qFail.workStreams(ctx, "i_master_fail", false)
-		qRefuse := NewQueue(Deps{Store: s, Modules: reg, PackItem: func(context.Context, string, string, map[string]any, []string) (pack.PackOutcome, error) {
+		qFail.workStreams(ctx, "i_master_fail", false, false)
+		qRefuse := NewQueue(Deps{Store: s, Modules: reg, PackItem: func(context.Context, string, string, map[string]any, []string, bool) (pack.PackOutcome, error) {
 			return pack.PackOutcome{}, refusal.PolicyRefusal{Reason: "codec_not_opted_in"}
 		}}, QueueConfig{})
-		qRefuse.workStreams(ctx, "i_master_refuse", false)
+		qRefuse.workStreams(ctx, "i_master_refuse", false, false)
 
 		for _, id := range []string{"i_master_fail", "i_master_refuse"} {
 			st := streamsState(t, s, id, "failed", time.Second)
@@ -592,8 +650,8 @@ func newPackHold() *packHold {
 
 // seam is the Deps.PackItem over the hold: it records call order, blocks on
 // holdID until release closes, and answers every call with a canned outcome.
-func (h *packHold) seam(holdID string) func(context.Context, string, string, map[string]any, []string) (pack.PackOutcome, error) {
-	return func(_ context.Context, itemID, _ string, _ map[string]any, _ []string) (pack.PackOutcome, error) {
+func (h *packHold) seam(holdID string) func(context.Context, string, string, map[string]any, []string, bool) (pack.PackOutcome, error) {
+	return func(_ context.Context, itemID, _ string, _ map[string]any, _ []string, _ bool) (pack.PackOutcome, error) {
 		h.mu.Lock()
 		h.order = append(h.order, itemID)
 		h.mu.Unlock()
@@ -621,7 +679,7 @@ func parkedQueue(t *testing.T, s *store.Store, reg *module.Registry, h *packHold
 	if err := q.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if err := q.EnqueuePack(holdID); err != nil {
+	if err := q.EnqueuePack(holdID, false); err != nil {
 		t.Fatalf("EnqueuePack %s: %v", holdID, err)
 	}
 	<-h.started
@@ -657,18 +715,34 @@ func TestWorkStreamsForcedRebuild(t *testing.T) {
 	rec := &packRecord{}
 	q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{Playlist: "/media/i_repack_force/ab12cd34/index.m3u8", Nonce: "n_new"}, nil)}, QueueConfig{})
 
-	q.workStreams(ctx, "i_repack_force", false)
+	q.workStreams(ctx, "i_repack_force", false, false)
 	if n := atomic.LoadInt32(&rec.calls); n != 0 {
 		t.Fatalf("PackItem calls on the absorbing drain = %d, want 0 — the complete-state front is absorbed", n)
 	}
 
-	q.workStreams(ctx, "i_repack_force", true)
+	q.workStreams(ctx, "i_repack_force", true, false)
 	if n := atomic.LoadInt32(&rec.calls); n != 1 {
 		t.Fatalf("PackItem calls on the forced drain = %d, want 1 — the explicit repack bypasses the absorption", n)
 	}
 	st := streamsState(t, s, "i_repack_force", "complete", time.Second)
 	if st["nonce"] != "n_new" || st["playlist"] != "/media/i_repack_force/ab12cd34/index.m3u8" {
 		t.Fatalf("persisted streams = %v, want the forced rebuild's outcome", st)
+	}
+
+	// The payload flag is orthogonal to the absorption (capability-driven-
+	// serving D-2): an ABSORBING drain carrying transcode=true still drops the
+	// settled front — absorption judges the stored state, never the payload —
+	// and a forced remux drain still rebuilds, delivering its flag verbatim.
+	q.workStreams(ctx, "i_repack_force", false, true)
+	if n := atomic.LoadInt32(&rec.calls); n != 1 {
+		t.Fatalf("PackItem calls on the transcode-flagged absorbing drain = %d, want 1 unchanged — the flag never bypasses the absorption", n)
+	}
+	q.workStreams(ctx, "i_repack_force", true, false)
+	if n := atomic.LoadInt32(&rec.calls); n != 2 {
+		t.Fatalf("PackItem calls on the forced remux drain = %d, want 2 — force rebuilds whatever the payload", n)
+	}
+	if rec.transcode {
+		t.Fatalf("PackItem transcode = true, want false delivered verbatim on the remux repack")
 	}
 }
 
@@ -685,7 +759,7 @@ func TestEnqueuePackUrgent(t *testing.T) {
 		h := newPackHold()
 		q := parkedQueue(t, s, reg, h, "i_bg")
 
-		if err := q.EnqueuePackUrgent("i_urgent"); err != nil {
+		if err := q.EnqueuePackUrgent("i_urgent", false); err != nil {
 			t.Fatalf("EnqueuePackUrgent: %v", err)
 		}
 		select {
@@ -709,11 +783,11 @@ func TestEnqueuePackUrgent(t *testing.T) {
 		q := parkedQueue(t, s, reg, h, "i_bg")
 
 		for i := 0; i < urgentCapacity; i++ {
-			if err := q.EnqueuePackUrgent(fmt.Sprintf("i_u_%02d", i)); err != nil {
+			if err := q.EnqueuePackUrgent(fmt.Sprintf("i_u_%02d", i), false); err != nil {
 				t.Fatalf("urgent enqueue %d: %v", i, err)
 			}
 		}
-		if err := q.EnqueuePackUrgent("i_overflow"); err == nil {
+		if err := q.EnqueuePackUrgent("i_overflow", false); err == nil {
 			t.Fatal("EnqueuePackUrgent over a full lane returned nil, want the drop-on-full error")
 		}
 		if len(q.urgent) != urgentCapacity {
@@ -730,16 +804,44 @@ func TestEnqueuePackUrgent(t *testing.T) {
 	t.Run("stopped_queue_refuses", func(t *testing.T) {
 		s, reg := queueTestStore(t)
 		q := NewQueue(Deps{Store: s, Modules: reg}, QueueConfig{})
-		if err := q.EnqueuePackUrgent("i_x"); err == nil {
+		if err := q.EnqueuePackUrgent("i_x", false); err == nil {
 			t.Fatal("EnqueuePackUrgent on a never-started queue returned nil, want an error")
 		}
 		if err := q.Start(ctx); err != nil {
 			t.Fatalf("Start: %v", err)
 		}
 		q.Stop()
-		if err := q.EnqueuePackUrgent("i_x"); err == nil {
+		if err := q.EnqueuePackUrgent("i_x", false); err == nil {
 			t.Fatal("EnqueuePackUrgent on a stopped queue returned nil, want an error")
 		}
+	})
+
+	// The payload flag rides the buffered lane task verbatim (capability-
+	// driven-serving D-2), and it changes nothing else about the task shape —
+	// force and the flag are independent axes.
+	t.Run("payload_flag_rides_the_lane_task", func(t *testing.T) {
+		s, reg := queueTestStore(t)
+		libID, _ := s.CreateLibrary(ctx, "tv", filepath.Join(t.TempDir(), "lib"), "TV")
+		settledPackItem(t, s, reg, libID, "i_bg")
+		h := newPackHold()
+		q := parkedQueue(t, s, reg, h, "i_bg")
+
+		if err := q.EnqueuePackUrgent("i_remux", false); err != nil {
+			t.Fatalf("EnqueuePackUrgent: %v", err)
+		}
+		if err := q.EnqueuePackUrgentRepack("i_tc", true); err != nil {
+			t.Fatalf("EnqueuePackUrgentRepack: %v", err)
+		}
+		gotRemux, gotTc := <-q.urgent, <-q.urgent
+		if gotRemux.rowID != "i_remux" || gotRemux.force || gotRemux.transcode {
+			t.Fatalf("absorbing remux task = %+v, want {i_remux force:false transcode:false}", gotRemux)
+		}
+		if gotTc.rowID != "i_tc" || !gotTc.force || !gotTc.transcode {
+			t.Fatalf("forced transcode task = %+v, want {i_tc force:true transcode:true}", gotTc)
+		}
+
+		close(h.release)
+		q.Stop()
 	})
 }
 
@@ -757,11 +859,11 @@ func TestUrgentLanePreferred(t *testing.T) {
 	q := parkedQueue(t, s, reg, h, "i_bg_0") // the lone worker is now held inside the seam on i_bg_0
 
 	for _, id := range []string{"i_bg_1", "i_bg_2", "i_bg_3", "i_bg_4"} { // the backlog
-		if err := q.EnqueuePack(id); err != nil {
+		if err := q.EnqueuePack(id, false); err != nil {
 			t.Fatalf("backlog enqueue %s: %v", id, err)
 		}
 	}
-	if err := q.EnqueuePackUrgent("i_urgent"); err != nil {
+	if err := q.EnqueuePackUrgent("i_urgent", false); err != nil {
 		t.Fatalf("urgent enqueue: %v", err)
 	}
 	close(h.release)
@@ -829,7 +931,7 @@ func TestUrgentLaneWakesIdleWorker(t *testing.T) {
 	defer q.Stop()
 
 	waitWorkerParked(t)
-	if err := q.EnqueuePackUrgent("i_urgent"); err != nil {
+	if err := q.EnqueuePackUrgent("i_urgent", false); err != nil {
 		t.Fatalf("EnqueuePackUrgent: %v", err)
 	}
 
@@ -869,7 +971,7 @@ func TestLeaseDropBalancesPending(t *testing.T) {
 		t.Fatal("blocker failed to acquire the streams lease")
 	}
 	q.statPending.Add(1) // enqueueStreamsTask's send-side increment
-	q.workStreams(ctx, "i_drop_held", false)
+	q.workStreams(ctx, "i_drop_held", false, false)
 	if st := q.Stats(); st.Pending != 0 || st.InFlight != 0 {
 		t.Fatalf("stats after the held-lease streams drop = %+v, want baseline", st)
 	}

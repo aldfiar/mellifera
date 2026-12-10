@@ -38,15 +38,18 @@ const streamsOwner = "streams"
 // at the held-lease drop). force marks an EXPLICIT repack: the drained
 // streams task skips the duplicate-front absorption (workStreams) — the
 // absorbing pair (EnqueuePack / EnqueuePackUrgent) and the forced pair
-// differ only here.
-func (q *Queue) enqueueStreamsTask(itemID string, lane chan laneTask, force bool, fullErr string) error {
+// differ only here. transcode is the payload flag (capability-driven-serving
+// D-2): the requested build mode the drained task hands to the PackItem seam —
+// pure payload that rides the task; the absorption judges the item's state and
+// never reads it.
+func (q *Queue) enqueueStreamsTask(itemID string, lane chan laneTask, force, transcode bool, fullErr string) error {
 	q.sendMu.Lock()
 	defer q.sendMu.Unlock()
 	if !q.running.Load() {
 		return errors.New("enrich: queue not running")
 	}
 	select {
-	case lane <- laneTask{rowID: itemID, streams: true, force: force}:
+	case lane <- laneTask{rowID: itemID, streams: true, force: force, transcode: transcode}:
 		q.statPending.Add(1)
 		return nil
 	default:
@@ -64,18 +67,22 @@ func (q *Queue) enqueueStreamsTask(itemID string, lane chan laneTask, force bool
 // whose item's lease is already held is dropped by the driver (the in-flight
 // run owns the item), the driver reversing the job's pending count at the
 // drop so Stats stays balanced over the drop path. The channel send is
-// serialized against Stop's close by sendMu.
-func (q *Queue) EnqueuePack(itemID string) error {
-	return q.enqueueStreamsTask(itemID, q.work, false, "enrich: queue buffer full")
+// serialized against Stop's close by sendMu. transcode is the payload flag
+// (D-2): false = the remux default, true = the transcode build — passed
+// through to the drained task's PackItem call verbatim, never consulted by
+// the absorption.
+func (q *Queue) EnqueuePack(itemID string, transcode bool) error {
+	return q.enqueueStreamsTask(itemID, q.work, false, transcode, "enrich: queue buffer full")
 }
 
 // EnqueuePackRepack is the shared buffer's EXPLICIT-repack dispatch entry
 // (the integrity sweep's broken-build re-fronts, the descriptor's lazy
 // legacy re-heal): the forced task skips the drain-time absorption so a
 // complete-state item is rebuilt — that is the repack's point. Every other
-// contract clause is EnqueuePack's exactly.
-func (q *Queue) EnqueuePackRepack(itemID string) error {
-	return q.enqueueStreamsTask(itemID, q.work, true, "enrich: queue buffer full")
+// contract clause is EnqueuePack's exactly; the payload flag rides with the
+// same pass-through law (EnqueuePack D-2).
+func (q *Queue) EnqueuePackRepack(itemID string, transcode bool) error {
+	return q.enqueueStreamsTask(itemID, q.work, true, transcode, "enrich: queue buffer full")
 }
 
 // EnqueuePackUrgent is the preferred lane's absorbing dispatch entry
@@ -86,9 +93,10 @@ func (q *Queue) EnqueuePackRepack(itemID string) error {
 // explicit repack rides EnqueuePackUrgentRepack. The held-lease drop behaves
 // as EnqueuePack's (the driver reverses the job's pending count at the drop).
 // Capacity is the locked urgentCapacity — no env knob; only the play closures
-// belong in this lane.
-func (q *Queue) EnqueuePackUrgent(itemID string) error {
-	return q.enqueueStreamsTask(itemID, q.urgent, false, "enrich: urgent lane full")
+// belong in this lane. The payload flag rides with the same pass-through law
+// (EnqueuePack D-2).
+func (q *Queue) EnqueuePackUrgent(itemID string, transcode bool) error {
+	return q.enqueueStreamsTask(itemID, q.urgent, false, transcode, "enrich: urgent lane full")
 }
 
 // EnqueuePackUrgentRepack is the preferred lane's EXPLICIT-repack dispatch
@@ -96,19 +104,23 @@ func (q *Queue) EnqueuePackUrgent(itemID string) error {
 // drain-time absorption — the items it serves are complete + stale-master
 // BY DESIGN and must rebuild. Every other contract clause — error when not
 // running or the lane momentarily full, never a blocking send, never a
-// spill into the shared buffer — is EnqueuePackUrgent's exactly.
-func (q *Queue) EnqueuePackUrgentRepack(itemID string) error {
-	return q.enqueueStreamsTask(itemID, q.urgent, true, "enrich: urgent lane full")
+// spill into the shared buffer — is EnqueuePackUrgent's exactly. The payload
+// flag rides with the same pass-through law (EnqueuePack D-2).
+func (q *Queue) EnqueuePackUrgentRepack(itemID string, transcode bool) error {
+	return q.enqueueStreamsTask(itemID, q.urgent, true, transcode, "enrich: urgent lane full")
 }
 
 // laneTask is one buffered dispatch task: a row id plus its lane. The zero
 // value is a metadata task (the pre-lane channel carried bare row ids).
 // force marks an explicit repack (the EnqueuePackRepack family): the drained
-// streams task skips the duplicate-front absorption.
+// streams task skips the duplicate-front absorption. transcode is the payload
+// flag (D-2): the build mode the drained task hands to PackItem verbatim —
+// the absorption never reads it.
 type laneTask struct {
-	rowID   string
-	streams bool
-	force   bool
+	rowID     string
+	streams   bool
+	force     bool
+	transcode bool
 }
 
 // workStreams is the streams lane's per-item driver (the dedicated dispatch
@@ -127,9 +139,12 @@ type laneTask struct {
 // gate closed after enqueue, playback-capability-gate D4 — branches BEFORE
 // the ledger: the failed state persists with the gate token, no row, so a
 // knob setting never charges the cooldown. Success clears the row
-// (reset-on-success). Metadata completion is untouched either way. A nil
-// PackItem seam disables the lane.
-func (q *Queue) workStreams(ctx context.Context, itemID string, force bool) {
+// (reset-on-success). Metadata completion is untouched either way. transcode
+// is the payload flag (D-2): the requested build mode delivered into the
+// PackItem call verbatim — it changes nothing about the run's lease,
+// absorption, persistence, or ledger posture. A nil PackItem seam disables
+// the lane.
+func (q *Queue) workStreams(ctx context.Context, itemID string, force, transcode bool) {
 	if q.deps.PackItem == nil {
 		return // lane not armed; nothing to do
 	}
@@ -157,7 +172,7 @@ func (q *Queue) workStreams(ctx context.Context, itemID string, force bool) {
 		return // duplicate front of a built item; only an explicit repack rebuilds
 	}
 	outcome, packErr := q.deps.PackItem(ctx, itemID, documentAbsolutePath(doc), docFFprobe(doc),
-		documentVoiceoverPaths(doc, row.RelativePath))
+		documentVoiceoverPaths(doc, row.RelativePath), transcode)
 	if packErr != nil {
 		var policyRefusal refusal.PolicyRefusal
 		if errors.As(packErr, &policyRefusal) {
