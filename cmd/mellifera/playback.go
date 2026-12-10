@@ -347,14 +347,19 @@ func (s *suppressionSet) snapshot() map[string]bool {
 // sup is the suppression set (eviction D3 — see suppressionSet); served is
 // the /media served-read index (fix-live-session-eviction — see
 // servedIndex); validate rides in as stream.Service.ValidateBuild so the
-// sweep stays testable. Never fatal — the next tick retries.
-func newSweep(st *store.Store, root string, validate func(itemID, nonce string) error, enqueue func(string) error, budgetBytes int64, optInCodecs bool, sup *suppressionSet, served *servedIndex) func(context.Context) {
+// sweep stays testable. The TWO enqueue seams: the frontier dispatches
+// through the absorbing enqueue; the integrity sweep's broken-build
+// re-fronts are complete-state BY DESIGN and dispatch through the
+// EXPLICIT-repack repackEnqueue — the drain-time absorption must not eat
+// them (packaged-playback's frontier requirement orders the rebuild).
+// Never fatal — the next tick retries.
+func newSweep(st *store.Store, root string, validate func(itemID, nonce string) error, enqueue, repackEnqueue func(string) error, budgetBytes int64, optInCodecs bool, sup *suppressionSet, served *servedIndex) func(context.Context) {
 	return func(ctx context.Context) {
 		fronted, demote := sweepFrontier(ctx, st, root, enqueue, budgetBytes, optInCodecs, sup, served)
 		sweepDemotion(ctx, st, root, demote, sup)
 		sweepRetention(ctx, st, root, retentionGrace, served)
 		sweepBudget(ctx, st, root, budgetBytes, fronted, sup, served)
-		sweepIntegrity(ctx, st, root, validate, enqueue, optInCodecs, sup)
+		sweepIntegrity(ctx, st, root, validate, repackEnqueue, optInCodecs, sup)
 	}
 }
 

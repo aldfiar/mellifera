@@ -6,6 +6,7 @@ package scan
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -338,6 +339,11 @@ func persist(ctx context.Context, st *store.Store, sc sdk.Scanner, f *scannerv1.
 	}
 	base := assembleBaseDoc(f, identified, mod.MediaType, mod.SchemaVersion, rootPath)
 	status, carry := nextScanState(ctx, st, libraryID, f.GetFileId(), base, res)
+	if status == "" {
+		// Unreadable prior (warning already recorded): skip the file rather
+		// than document-replace a published item with a base-only doc.
+		return nil
+	}
 	for k, v := range carry {
 		base[k] = v // carry-forward: derived namespaces survive the document-replacing upsert
 	}
@@ -482,22 +488,31 @@ const (
 
 // nextScanState decides the lifecycle status scan persists for one file AND
 // which derived namespaces survive the re-scan (the two-tier unchanged
-// test): "pending" for a first scan or an unreadable prior; "stale" for a
-// re-scan whose parsed identity changed (AC-states(c)); the prior status
-// preserved for a parsed-unchanged re-scan — EXCEPT a prior "deleted", which
-// heals to "ready" on re-observation (tombstone-lifecycle D3; without the
-// heal a restored file stays dead forever). Tier A keys on parsed alone and
-// carries every derived namespace forward verbatim; tier B (parsed equal,
-// ffprobe drifted, baseChanged) carries them MINUS `streams` — packaging
-// state keys on parsed+ffprobe, so drifted media invalidates any packaged
-// artifact. A GetItem error is soft (AC-6): "pending" fallback.
+// test): "pending" for a genuine first scan (sql.ErrNoRows only); "stale"
+// for a re-scan whose parsed identity changed (AC-states(c)); the prior
+// status preserved for a parsed-unchanged re-scan — EXCEPT a prior
+// "deleted", which heals to "ready" on re-observation (tombstone-lifecycle
+// D3; without the heal a restored file stays dead forever). Tier A keys on
+// parsed alone and carries every derived namespace forward verbatim; tier B
+// (parsed equal, ffprobe drifted, baseChanged) carries them MINUS `streams`
+// — packaging state keys on parsed+ffprobe, so drifted media invalidates any
+// packaged artifact. Any other GetItem error is soft (AC-6): a warning names
+// the file and the error, and the empty status sentinel tells persist to
+// skip the file — a bad read must not collapse into a first scan and
+// document-replace a published item (the hourly repack churn defect).
 func nextScanState(ctx context.Context, st *store.Store, libraryID int64, fileID string, refreshed map[string]any, res *Result) (string, map[string]any) {
 	// MUST-be-true read (access.System): a false not-found makes the rescan
 	// treat an existing item as new — status churn plus derived-namespace loss
 	// (re-identification corruption), never a scoped viewer here.
 	prior, err := st.GetItem(ctx, itemID(libraryID, fileID), access.System())
 	if err != nil {
-		return scanStatusPending, nil // no prior row (first scan) or unreadable -> re-queue
+		if errors.Is(err, sql.ErrNoRows) {
+			return scanStatusPending, nil // genuine first scan: no prior row -> re-queue
+		}
+		// Unreadable prior (transient driver error, e.g. SQLITE_BUSY):
+		// re-identifying would wipe the published doc's derived namespaces.
+		res.Warnings = append(res.Warnings, fmt.Sprintf("scan %q: read prior: %v — skipped", fileID, err))
+		return "", nil
 	}
 	if parsedChanged(prior.Document, refreshed) {
 		return scanStatusStale, nil // parsed identity changed: every derived namespace is invalid
