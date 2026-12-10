@@ -153,7 +153,9 @@ func itemFacts(doc map[string]any) map[string]any {
 }
 
 // newPlayClosure builds the api Deps.Play verb (D-7 — the ONLY playback
-// mutation): retry rides EnqueuePackUrgent (eviction D4). The eviction
+// mutation): retry rides EnqueuePackUrgentRepack (eviction D4) — the forced
+// seam main.go passes, so the drain-time absorption never eats the play
+// verb's packs. The eviction
 // re-arm (D3 — see suppressionSet) lives HERE, not inside the pack decisions
 // (their signatures are pinned by tests).
 func newPlayClosure(st *store.Store, enqueue func(string) error, optInCodecs bool, sup *suppressionSet) func(ctx context.Context, itemID string, retry bool, fromSeconds *float64) (bool, error) {

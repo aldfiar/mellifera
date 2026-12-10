@@ -422,7 +422,7 @@ func evResetNone(ctx context.Context, st *store.Store, itemID, nonce string, dem
 // evPlayClosure mirrors cmd/mellifera newPlayClosure over packOnPlay: the
 // re-arm (eviction D3) clears the mark BEFORE the pack decision; the
 // decision rides the real orchestrator.OnPlay policy; the dispatch rides the
-// seam the composition hands in — main.go hands EnqueuePackUrgent. The
+// seam the composition hands in — main.go hands EnqueuePackUrgentRepack. The
 // stale-build leg is unreachable in the fixture (the doc never carries a
 // complete state with an old master version at play time).
 func evPlayClosure(st *store.Store, enqueue func(string) error, sup *evSuppression) func(context.Context, string, bool, *float64) (bool, error) {

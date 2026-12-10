@@ -40,9 +40,10 @@ const (
 // POST /play is only the failed-state retry affordance), so the closure also
 // runs the SAME lazy repack-on-play decision the play verb runs
 // (repack-descriptor-trigger): a legacy build enqueues exactly ONE repack
-// through the ordinary EnqueuePack path while the GET still answers the
-// current old build. enqueue is the shared EnqueuePack seam (the play verb's
-// own); optInCodecs is the pack gate's opt-in knob. Otherwise read-only by
+// through the forced EnqueuePackRepack seam — legacy builds are complete BY
+// DESIGN, so the drain-time absorption must not eat the re-front — while the
+// GET still answers the current old build. enqueue is that forced seam;
+// optInCodecs is the pack gate's opt-in knob. Otherwise read-only by
 // contract: nothing here WRITES packaging state — the enqueue is the
 // lane's normal trigger, the answer never changes for it, and the lane's
 // per-item lease absorbs repeated GETs (never re-enqueued per request).

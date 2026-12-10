@@ -180,11 +180,13 @@ func TestStreamsJoint(t *testing.T) {
 			t.Fatalf("completed run missing nonce: %v", streams)
 		}
 
-		// Re-dispatchable after: a fresh run publishes under a FRESH nonce.
-		// Poll the DOC's nonce, not the state — the doc never left "complete"
-		// between runs, so a state-based await would return run 1's stale doc.
-		if err := qq.EnqueuePack(itemID); err != nil {
-			t.Fatalf("re-dispatch EnqueuePack: %v", err)
+		// Re-dispatchable after the run ended: the forced re-dispatch
+		// (EnqueuePackRepack) publishes under a FRESH nonce even though the
+		// doc sits at complete. Poll the DOC's nonce, not the state — the doc
+		// never left "complete" between runs, so a state-based await would
+		// return run 1's stale doc.
+		if err := qq.EnqueuePackRepack(itemID); err != nil {
+			t.Fatalf("re-dispatch EnqueuePackRepack: %v", err)
 		}
 		deadline = time.Now().Add(60 * time.Second)
 		var nonce2 string

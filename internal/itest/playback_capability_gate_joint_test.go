@@ -22,7 +22,7 @@
 //     and composed through the RFC 6381 constants restated in the test. A
 //     direct answer in the same session carries no `codecs` key at all.
 //   - (b) retention over the real lane: repacking the same item through the
-//     real EnqueuePack seam publishes a fresh nonce, and the ON-DISK state
+//     real EnqueuePackRepack seam publishes a fresh nonce, and the ON-DISK state
 //     (directory listing, never a log line) keeps the retention pair — the
 //     fresh nonce the descriptor now answers AND the superseded build — and
 //     the superseded playlist URL keeps answering 200 with the session's
@@ -425,7 +425,10 @@ func TestPlaybackCapabilityGateJoint(t *testing.T) {
 		t.Fatal("world opt-in knob must be off (the gate legs' precondition)")
 	}
 	q := gateNewQueue(t, w)
-	enqueue := w.pbEnqueue(q)
+	// The descriptor closure rides main.go's forced seam (EnqueuePackRepack):
+	// its dispatches hit complete-state items by design, absorption must not
+	// eat them.
+	enqueue := w.pbEnqueueRepack(q)
 	baseURL := gateNewServer(t, w, enqueue)
 
 	// --- fixtures: a real scanned MKV for the pack legs, a seeded knob-off

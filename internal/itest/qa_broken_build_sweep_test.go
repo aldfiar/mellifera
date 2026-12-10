@@ -10,7 +10,8 @@
 // back as a fresh whole build whose descriptor answers hls again — then stay
 // quiet, the stale corrupt build directory notwithstanding. Every hop a real
 // instance: real scanner subprocess, real pack lane (ffmpeg), real
-// ValidateBuild, real orchestrator.Repacks, real EnqueuePack, real descriptor
+// ValidateBuild, real orchestrator.Repacks, real EnqueuePackRepack (the
+// integrity sweep's forced seam), real descriptor
 // handler over HTTP. cmd/mellifera is package main and cannot be imported, so
 // the sweep's snapshot assembly is mirrored in miniature (the harness's
 // established pattern); the decision itself is the production function.
@@ -35,7 +36,10 @@ import (
 func TestBrokenBuildRepackSweep(t *testing.T) {
 	w := pbNewWorld(t)
 	q := w.pbNewQueue(t, nil, 0) // plain real pack closure, production lease TTL
-	enqueue := w.pbEnqueue(q)
+	enqueue := w.pbEnqueue(q)    // the frontier sweep's absorbing seam
+	// The integrity sweep rides main.go's forced seam: sweepIntegrity's
+	// re-fronts are complete-state by design, so absorption must not eat them.
+	repackEnqueue := w.pbEnqueueRepack(q)
 
 	// --- scan: a one-episode serial library; the pilot pack runs the real lane ---
 	libRoot := filepath.Join(t.TempDir(), "lib")
@@ -88,7 +92,7 @@ func TestBrokenBuildRepackSweep(t *testing.T) {
 
 	// --- the integrity sweep validates the pointed-at build; the judge's
 	// repack job re-enters the real packaging lane ---
-	jobs = w.pbIntegritySweep(t, w.media.ValidateBuild, enqueue)
+	jobs = w.pbIntegritySweep(t, w.media.ValidateBuild, repackEnqueue)
 	if len(jobs) != 1 || jobs[0].ItemID != e01.ID || jobs[0].Reason != "repack" {
 		t.Fatalf("integrity sweep jobs = %+v, want exactly [repack on E01 %s]", jobs, e01.ID)
 	}
@@ -119,7 +123,7 @@ func TestBrokenBuildRepackSweep(t *testing.T) {
 
 	// --- loop safety: the healed item never re-jobs — the stale corrupt build
 	// directory is still on disk, but the sweep validates what the doc points at ---
-	if jobs := w.pbIntegritySweep(t, w.media.ValidateBuild, enqueue); len(jobs) != 0 {
+	if jobs := w.pbIntegritySweep(t, w.media.ValidateBuild, repackEnqueue); len(jobs) != 0 {
 		t.Fatalf("second integrity sweep jobs = %+v, want none (a healed item must not re-enqueue)", jobs)
 	}
 	pbAwaitIdle(t, q, 30*time.Second)
@@ -128,7 +132,9 @@ func TestBrokenBuildRepackSweep(t *testing.T) {
 // pbIntegritySweep mirrors cmd/mellifera sweepIntegrity's snapshot assembly
 // (the shell is package main): walk the artifact root's item dirs, keep the
 // live rows whose stored streams state is complete, hand the pointed-at build
-// to validate, then EXECUTE the judge's jobs through the real enqueue seam.
+// to validate, then EXECUTE the judge's jobs through the real enqueue seam —
+// main.go's EnqueuePackRepack (the forced dispatch; the re-fronts are
+// complete-state by design).
 // The decision is the production orchestrator.Repacks — no mirror there.
 func (w *pbWorld) pbIntegritySweep(t *testing.T, validate func(itemID, nonce string) error, enqueue func(string) error) []orchestrator.Job {
 	t.Helper()

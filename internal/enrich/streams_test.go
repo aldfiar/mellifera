@@ -628,6 +628,50 @@ func parkedQueue(t *testing.T, s *store.Store, reg *module.Registry, h *packHold
 	return q
 }
 
+// TestWorkStreamsForcedRebuild is the unit-level forced-seam proof: a
+// complete-state doc is absorbed on an ordinary drain (force=false — PackItem
+// never runs) and rebuilt on an explicit repack (force=true — PackItem runs
+// and its outcome replaces doc["streams"]). This is the clause the
+// EnqueuePackRepack/EnqueuePackUrgentRepack entries purchase with their force
+// flag; without it the duplicate-front absorption would eat every legacy
+// re-heal the play verb fronts.
+func TestWorkStreamsForcedRebuild(t *testing.T) {
+	ctx := context.Background()
+	s, reg := queueTestStore(t)
+	libID, _ := s.CreateLibrary(ctx, "tv", filepath.Join(t.TempDir(), "lib"), "TV")
+	it := streamsItem(t, s, libID, "i_repack_force")
+	var doc map[string]any
+	if err := json.Unmarshal(it.Document, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	doc["streams"] = map[string]any{"state": "complete", "nonce": "n_old", "playlist": "/media/i_repack_force/n_old/index.m3u8"}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	it.Document = b
+	if err := s.PutItem(ctx, it); err != nil {
+		t.Fatalf("PutItem: %v", err)
+	}
+
+	rec := &packRecord{}
+	q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{Playlist: "/media/i_repack_force/ab12cd34/index.m3u8", Nonce: "n_new"}, nil)}, QueueConfig{})
+
+	q.workStreams(ctx, "i_repack_force", false)
+	if n := atomic.LoadInt32(&rec.calls); n != 0 {
+		t.Fatalf("PackItem calls on the absorbing drain = %d, want 0 — the complete-state front is absorbed", n)
+	}
+
+	q.workStreams(ctx, "i_repack_force", true)
+	if n := atomic.LoadInt32(&rec.calls); n != 1 {
+		t.Fatalf("PackItem calls on the forced drain = %d, want 1 — the explicit repack bypasses the absorption", n)
+	}
+	st := streamsState(t, s, "i_repack_force", "complete", time.Second)
+	if st["nonce"] != "n_new" || st["playlist"] != "/media/i_repack_force/ab12cd34/index.m3u8" {
+		t.Fatalf("persisted streams = %v, want the forced rebuild's outcome", st)
+	}
+}
+
 // TestEnqueuePackUrgent is the preferred lane's enqueue contract: accepted
 // when free, refused with an error when full or stopped, and nothing buffered
 // on a refusal — the shared buffer is never touched.

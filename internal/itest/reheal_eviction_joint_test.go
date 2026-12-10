@@ -48,7 +48,10 @@ func TestRehealEvictionRetainsSupersededBuild(t *testing.T) {
 	// The production wiring in miniature: the real pack seam plus the REAL
 	// EvictSuperseded publish replacement (pmaQueue's AfterPackPersist line).
 	q := pmaQueue(t, w, w.media, nil)
-	enqueue := w.pbEnqueue(q)
+	// The play closure rides main.go's forced seam (EnqueuePackUrgentRepack):
+	// the legacy re-heal arms on a complete-state doc, absorption must not
+	// eat it.
+	enqueue := w.pbEnqueueUrgentRepack(q)
 	baseURL := pmaServer(t, w, enqueue)
 
 	// One item, already published at a LEGACY v1 build: hand-laid flat-root

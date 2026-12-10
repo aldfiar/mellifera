@@ -42,12 +42,12 @@ func TestScanStoreReadErrorMustNotReidentifyPublishedItem(t *testing.T) {
 	// namespaces — exactly what the hourly wipe destroys.
 	fileID := "fa583ce6e93f9b24"
 	doc := map[string]any{
-		"parsed":   map[string]any{"title": "S04E07", "absolute_path": "/media/tv/x.mkv"},
-		"ffprobe":  map[string]any{"format": map[string]any{"duration": 1421.0}},
-		"streams":  map[string]any{"state": "complete", "nonce": "n1", "playlist": "/media/itm/n1/index.m3u8"},
-		"sources":  map[string]any{},
-		"_view":    map[string]any{},
-		"_stages":  map[string]any{},
+		"parsed":  map[string]any{"title": "S04E07", "absolute_path": "/media/tv/x.mkv"},
+		"ffprobe": map[string]any{"format": map[string]any{"duration": 1421.0}},
+		"streams": map[string]any{"state": "complete", "nonce": "n1", "playlist": "/media/itm/n1/index.m3u8"},
+		"sources": map[string]any{},
+		"_view":   map[string]any{},
+		"_stages": map[string]any{},
 	}
 	raw, err := json.Marshal(doc)
 	if err != nil {
