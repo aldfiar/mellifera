@@ -284,9 +284,13 @@ upgrades) SHALL answer mode `direct` with the state as persisted and no
 `state_reason` — for THIS client the floor is playable, whatever the
 item's class; a floor the declared caps do not cover keeps the
 client-relative projection (`preparing`/`unsupported` judged against the
-declared caps — e.g. an HEVC item whose pack can land under the transcode
-knob answers `preparing` to a hevc-lacking client and would answer
-`unsupported` with the knob off). The declared caps and any client-relative
+declared caps and the opt-in codec knob exactly as shipped — an HEVC item
+answers `preparing` to a hevc-lacking client only while the opt-in codec
+knob is enabled, and `unsupported` with it off, whatever the transcode
+knob's position). The transcode knob never enters the descriptor state: a
+pack landing for this client through the ratchet is ENQUEUE behavior at the
+descriptor GET — the serve-and-ratchet arm (the Lazy repack of
+legacy-layout builds requirement) — never a `preparing` value. The declared caps and any client-relative
 verdict SHALL never persist: the descriptor is a read-side projection, the
 stored document and the packaging namespace are byte-untouched by a
 declared request, and the persisted packaging namespace never carries the
@@ -409,8 +413,8 @@ rule-version wave backfills the record on the build's next repack).
 
 #### Scenario: A hevc-lacking client sees the client-relative projection
 
-- **WHEN** a client declaring the item's audio codecs but NOT hevc fetches the descriptor for an unpackaged HEVC MKV item while the transcode knob is enabled, and again while it is disabled
-- **THEN** the enabled-knob answer carries the client-relative `preparing` projection (a pack can land for this client through the ratchet) with the direct floor's play URL still present, and the disabled-knob answer carries `unsupported` exactly as shipped — neither fetch persists anything
+- **WHEN** a client declaring the item's audio codecs but NOT hevc fetches the descriptor for an unpackaged HEVC MKV item while the opt-in codec knob is enabled, and again while it is disabled — under either transcode knob position
+- **THEN** the enabled-opt-in answer carries the client-relative `preparing` projection (packaging can land — judged by the opt-in codec knob exactly as shipped) with the direct floor's play URL still present, and the disabled-opt-in answer carries `unsupported` exactly as shipped; the transcode knob never enters the state — a pack landing for this client through the ratchet is enqueue behavior at the descriptor GET (the serve-and-ratchet arm, the Lazy repack of legacy-layout builds requirement), never a `preparing` value — and neither fetch persists anything
 
 #### Scenario: Facts beat tokens on the upgrade
 

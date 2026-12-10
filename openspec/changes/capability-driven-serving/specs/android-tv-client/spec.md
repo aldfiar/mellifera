@@ -8,7 +8,9 @@ The TV client SHALL declare its playback capabilities on both playback verbs
 — `GET /items/{id}/playback` and `POST /items/{id}/play` — serializing its
 decoder facts into the caps parameter: the supported containers, the video
 codecs, and the audio codecs the device decodes, plus the maximum decodable
-width and height and the decoder profile list where the device reports them.
+width and height where the device reports them — never the numeric decoder
+profile constants (they cannot fold-match the server's named profile facts,
+and omitting them under-declares, the declaration's safe direction).
 The declaration is per-request and stateless — the same serialized facts
 ride every playback request, no capability state is cached per item, and an
 unknown server vocabulary never breaks a request (the client sends its
@@ -37,7 +39,7 @@ events, or client-side derivations of server judgments.
 #### Scenario: Caps ride both playback verbs
 
 - **WHEN** the client fetches a playback descriptor and, in the same session, posts a play for any item
-- **THEN** both requests carry the caps parameter built from the same serialized decoder facts — containers, video codecs, audio codecs, and the reported width/height/profile limits
+- **THEN** both requests carry the caps parameter built from the same serialized decoder facts — containers, video codecs, audio codecs, and the reported width/height limits (no profile tokens — under-declaration is the safe direction)
 
 #### Scenario: The reduce law keeps its shape
 
