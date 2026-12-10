@@ -1,0 +1,5 @@
+schema: lite
+created: 2026-12-10
+goal: Capable clients play originals directly (zero server work); the pack
+  becomes the HEVC-blind client's path via knob-gated need-driven transcode;
+  supersedes the dormant transcode-lane posture
