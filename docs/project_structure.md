@@ -1,6 +1,6 @@
 # Project Structure
 
-<!-- wf:regen:stamp emitter=3 map_fp=composite:8b1651de3e1e259e2871530d5cd5cc8971f54846d95c3aa71dfa85b16e42a3c8 -->
+<!-- wf:regen:stamp emitter=3 map_fp=composite:747e3a3fea21971d4a0dd8ce295a8aa9bfd72bd5c87f980126eac02bbd4bdd20 -->
 
 <!-- wf:regen:annotations -->
 # Mellifera — Project Structure
@@ -2307,7 +2307,7 @@ mellifera/
 
 ## Generated artifacts
 
-- `.tmp/.source_map.json` — source map (files=739; auto-built on miss/stale by `wf index` consumers)
+- `.tmp/.source_map.json` — source map (files=744; auto-built on miss/stale by `wf index` consumers)
 - `.tmp/.project_context.json` — ABSENT (placeholder; context-derived fields unset — run /analyze)
 
 ## File Counts
