@@ -2504,6 +2504,12 @@
                         "required": true
                     },
                     {
+                        "type": "string",
+                        "description": "comma-separated client capability tokens (raw; judged domain-side)",
+                        "name": "caps",
+                        "in": "query"
+                    },
+                    {
                         "description": "play options",
                         "name": "request",
                         "in": "body",
@@ -2561,6 +2567,12 @@
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "comma-separated client capability tokens (raw; judged domain-side)",
+                        "name": "caps",
+                        "in": "query"
                     }
                 ],
                 "responses": {

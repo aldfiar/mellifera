@@ -118,7 +118,7 @@ func TestReproTailSegmentsPlayable(t *testing.T) {
 		fixture := makeFixture(t, dir, 30*time.Second) // head 5 s + tail 25 s
 		s := newTestService(t, filepath.Join(dir, "streams"), 5*time.Second)
 
-		build, err := s.Pack(ctx, "repro1", fixture, map[string]any{"format": map[string]any{"duration": "30.0"}}, nil)
+		build, err := s.Pack(ctx, "repro1", fixture, map[string]any{"format": map[string]any{"duration": "30.0"}}, nil, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}
@@ -136,7 +136,7 @@ func TestReproTailSegmentsPlayable(t *testing.T) {
 		dub := makeVoiceover(t, dir, "rus.mka", 600, 30*time.Second)
 		s := newTestService(t, filepath.Join(dir, "streams"), 5*time.Second)
 
-		build, err := s.Pack(ctx, "repro2", fixture, map[string]any{"format": map[string]any{"duration": "30.0"}}, []string{dub})
+		build, err := s.Pack(ctx, "repro2", fixture, map[string]any{"format": map[string]any{"duration": "30.0"}}, []string{dub}, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}

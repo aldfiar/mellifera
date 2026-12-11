@@ -14,6 +14,7 @@ import (
 	"github.com/mellifera/mellifera/internal/module"
 	"github.com/mellifera/mellifera/internal/pack"
 	"github.com/mellifera/mellifera/internal/plugin"
+	"github.com/mellifera/mellifera/internal/stream"
 )
 
 // TestPlayUsesUrgentLane is the acceptance test for the play-priority wiring
@@ -30,28 +31,32 @@ import (
 // ahead of the buffered backlog's head (the worker's non-blocking urgent
 // receive before the shared range). No prod behavior changes beyond the lane
 // choice: the drop-on-full contract, the deferred-enqueue WARN fallback, and
-// every signature are untouched.
+// every signature are untouched. The payload cases: the play closure's
+// payload law rides the same preferred lane — a
+// ratchet-triggering play delivers the transcode payload into PackItem while
+// the caps-absent plays stay remux.
 func TestPlayUsesUrgentLane(t *testing.T) {
 	st, ctx := gateSeedStore(t, map[string]map[string]any{
-		"it_bg":    gateStreamsDoc(gateFfOpen, "none", ""),     // background filler
-		"it_play":  gateStreamsDoc(gateFfOpen, "none", ""),     // the pack-on-play item
-		"it_retry": gateStreamsDoc(gateFfOpen, "failed", "n1"), // the retry item
+		"it_bg":      gateStreamsDoc(gateFfOpen, "none", ""),     // background filler
+		"it_play":    gateStreamsDoc(gateFfOpen, "none", ""),     // the pack-on-play item
+		"it_retry":   gateStreamsDoc(gateFfOpen, "failed", "n1"), // the retry item
+		"it_ratchet": gateStreamsDoc(gateFfHevcMain, "none", ""), // the ratchet item (HEVC source)
 	})
 
 	var packMu sync.Mutex
-	var packed []string // the streams-lane dispatch order, as PackItem saw it
+	var packed []packObs // the streams-lane dispatch order, as PackItem saw it
 	pinEntered := make(chan string, 1)
 	release := make(chan struct{})
 	var once sync.Once
 	openPin := func() { once.Do(func() { close(release) }) }
-	packItem := func(_ context.Context, itemID, _ string, _ map[string]any, _ []string) (pack.PackOutcome, error) {
+	packItem := func(_ context.Context, itemID, _ string, _ map[string]any, _ []string, transcode bool) (pack.PackOutcome, error) {
 		select {
 		case pinEntered <- itemID:
 		default:
 		}
 		<-release // the pin: nothing drains until the test says so
 		packMu.Lock()
-		packed = append(packed, itemID)
+		packed = append(packed, packObs{id: itemID, transcode: transcode})
 		packMu.Unlock()
 		return pack.PackOutcome{Playlist: "index.m3u8", Nonce: "n-" + itemID}, nil
 	}
@@ -77,7 +82,7 @@ func TestPlayUsesUrgentLane(t *testing.T) {
 
 	// Pin the worker: the first background pack is grabbed and parks inside
 	// PackItem, so the shared buffer can saturate behind it.
-	if err := q.EnqueuePack("it_bg"); err != nil {
+	if err := q.EnqueuePack("it_bg", false); err != nil {
 		t.Fatalf("EnqueuePack it_bg: %v", err)
 	}
 	select {
@@ -93,7 +98,7 @@ func TestPlayUsesUrgentLane(t *testing.T) {
 	// background packs until the drop-on-full refusal answers.
 	saturated := false
 	for i := 0; i < 4*16; i++ {
-		if err := q.EnqueuePack(fmt.Sprintf("bg%d", i)); err != nil {
+		if err := q.EnqueuePack(fmt.Sprintf("bg%d", i), false); err != nil {
 			saturated = true
 			break
 		}
@@ -104,50 +109,67 @@ func TestPlayUsesUrgentLane(t *testing.T) {
 
 	// The sweep's seam (EnqueuePack — the method value newSweep carries)
 	// lands in the shared lane: in this state it is honestly refused ...
-	if err := q.EnqueuePack("it_sweep"); err == nil {
+	if err := q.EnqueuePack("it_sweep", false); err == nil {
 		t.Fatal("a sweep dispatch into the saturated shared buffer was accepted — want the drop-on-full refusal")
 	}
 
 	// ... while the play closures ride the preferred lane: both answer
 	// queued=true (the 202 shape) with the shared buffer still full.
-	queued, err := packOnPlay(ctx, st, q.EnqueuePackUrgent, mustRow(t, st, ctx, "it_play"), false)
+	queued, err := packOnPlay(ctx, st, q.EnqueuePackUrgent, mustRow(t, st, ctx, "it_play"), false, false)
 	if !queued || err != nil {
 		t.Fatalf("packOnPlay = (%v, %v), want (true, nil) — the preferred lane had room", queued, err)
 	}
-	queued, err = retryFailedPack(ctx, st, q.EnqueuePackUrgent, mustRow(t, st, ctx, "it_retry"), false)
+	queued, err = retryFailedPack(ctx, st, q.EnqueuePackUrgent, mustRow(t, st, ctx, "it_retry"), false, false)
 	if !queued || err != nil {
 		t.Fatalf("retryFailedPack = (%v, %v), want (true, nil) — the preferred lane had room", queued, err)
 	}
 
 	// The composition wiring itself: the Deps.Play closure (newPlayClosure
 	// over EnqueuePackUrgentRepack, exactly what main.go passes) enqueues
-	// through the same preferred lane for both pack decisions.
-	play := newPlayClosure(st, q.EnqueuePackUrgentRepack, false, nil)
-	if queued, err := play(ctx, "it_play", false, nil); !queued || err != nil {
+	// through the same preferred lane for both pack decisions. The
+	// The ratchet rides it too: a hevc-lacking play of
+	// the HEVC item under the enabled knob fronts the transcode payload.
+	play := newPlayClosure(st, q.EnqueuePackUrgentRepack, &stream.Service{}, true, nil)
+	if queued, err := play(ctx, "it_play", nil, false, nil); !queued || err != nil {
 		t.Fatalf("play(pack-on-play) = (%v, %v), want (true, nil)", queued, err)
 	}
-	if queued, err := play(ctx, "it_retry", true, nil); !queued || err != nil {
+	if queued, err := play(ctx, "it_retry", nil, true, nil); !queued || err != nil {
 		t.Fatalf("play(retry) = (%v, %v), want (true, nil)", queued, err)
+	}
+	if queued, err := play(ctx, "it_ratchet", []string{"mp4"}, false, nil); !queued || err != nil {
+		t.Fatalf("play(ratchet) = (%v, %v), want (true, nil) — the payload law fronts the item", queued, err)
 	}
 
 	// Prove the lane landing: release the pin — all four urgent tasks
 	// dispatch ahead of the shared backlog's head, in the urgent channel's
-	// FIFO order (play, retry, play, retry — one per worker loop pass).
+	// FIFO order (play, retry, play, retry, ratchet — one per worker loop
+	// pass), the ratchet's build carrying the transcode payload into
+	// PackItem while every caps-absent build stays remux.
 	openPin()
-	want := []string{"it_bg", "it_play", "it_retry", "it_play", "it_retry"}
+	want := []packObs{
+		{"it_bg", false}, {"it_play", false}, {"it_retry", false},
+		{"it_play", false}, {"it_retry", false}, {"it_ratchet", true},
+	}
 	awaitPacks(t, &packMu, &packed, len(want))
 	packMu.Lock()
 	defer packMu.Unlock()
-	for i, id := range want {
-		if packed[i] != id {
-			t.Fatalf("dispatch order = %v, want %v — the play packs must jump the shared backlog", packed, want)
+	for i, o := range want {
+		if packed[i] != o {
+			t.Fatalf("dispatch order = %v, want %v — the play packs must jump the shared backlog with the law's payload", packed, want)
 		}
 	}
 }
 
+// packObs is one recorded streams-lane dispatch: the item id and the
+// payload bit PackItem received — the lane-landing assertion's unit.
+type packObs struct {
+	id        string
+	transcode bool
+}
+
 // awaitPacks polls until at least n streams dispatches have recorded, or
 // fails after a bounded window (a stalled lane must fail loudly, not hang).
-func awaitPacks(t *testing.T, mu *sync.Mutex, packed *[]string, n int) {
+func awaitPacks(t *testing.T, mu *sync.Mutex, packed *[]packObs, n int) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {

@@ -65,7 +65,7 @@ func TestEvictionSuppressionPlayJoint(t *testing.T) {
 	var epID string
 	var packMu sync.Mutex
 	var packStarted []string // the pack seam's entry log (dispatch reached a worker)
-	packFn := func(ctx context.Context, itemID, absPath string, ff map[string]any, vo []string) (pack.PackOutcome, error) {
+	packFn := func(ctx context.Context, itemID, absPath string, ff map[string]any, vo []string, _ bool) (pack.PackOutcome, error) {
 		packMu.Lock()
 		packStarted = append(packStarted, itemID)
 		packMu.Unlock()
@@ -75,7 +75,7 @@ func TestEvictionSuppressionPlayJoint(t *testing.T) {
 			packMu.Unlock()
 		}()
 		if itemID == epID {
-			build, err := w.media.Pack(ctx, itemID, absPath, ff, vo)
+			build, err := w.media.Pack(ctx, itemID, absPath, ff, vo, false)
 			return pack.PackOutcome{Playlist: build.Playlist, Nonce: build.Nonce}, err
 		}
 		<-gate
@@ -87,11 +87,11 @@ func TestEvictionSuppressionPlayJoint(t *testing.T) {
 	// observes every dispatch the sweeps attempt without replacing the lane.
 	var recMu sync.Mutex
 	var recorded []string
-	sweepEnqueue := func(itemID string) error {
+	sweepEnqueue := func(itemID string, _ bool) error {
 		recMu.Lock()
 		recorded = append(recorded, itemID)
 		recMu.Unlock()
-		return q.EnqueuePack(itemID)
+		return q.EnqueuePack(itemID, false)
 	}
 	recordedNow := func() []string {
 		recMu.Lock()
@@ -239,7 +239,7 @@ func TestEvictionSuppressionPlayJoint(t *testing.T) {
 	}
 	saturated := false
 	for i := 0; i < 4*16; i++ {
-		if err := q.EnqueuePack(fmt.Sprintf("ev-bg-%d", i)); err != nil {
+		if err := q.EnqueuePack(fmt.Sprintf("ev-bg-%d", i), false); err != nil {
 			saturated = true
 			break
 		}
@@ -247,7 +247,7 @@ func TestEvictionSuppressionPlayJoint(t *testing.T) {
 	if !saturated {
 		t.Fatal("shared buffer never saturated — every background pack was accepted")
 	}
-	if err := q.EnqueuePack("ev-sweep-probe"); err == nil {
+	if err := q.EnqueuePack("ev-sweep-probe", false); err == nil {
 		t.Fatal("the sweep's plain enqueue was accepted while saturated — want the drop-on-full refusal")
 	}
 	play := evPlayClosure(w.st, q.EnqueuePackUrgentRepack, sup) // the forced mirror — main.go's seam, per evPlayClosure's contract

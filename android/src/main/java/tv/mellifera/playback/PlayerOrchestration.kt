@@ -34,8 +34,11 @@ import tv.mellifera.state.reduce
  * for the whole transport without Retrofit/OkHttp.
  */
 interface PlaybackTransport {
-    suspend fun playback(itemId: String): PlaybackDescriptor
-    suspend fun play(itemId: String, isRetry: Boolean): PlayResponse
+    /** [caps] is the session's decoder declaration (diag/capsTokens) — an
+     * input to the request, never machine state; null = the legacy
+     * caps-absent answer. */
+    suspend fun playback(itemId: String, caps: String?): PlaybackDescriptor
+    suspend fun play(itemId: String, isRetry: Boolean, caps: String?): PlayResponse
     suspend fun progress(itemId: String): ProgressDto
     suspend fun putProgress(itemId: String, request: ProgressRequest): ProgressDto
     fun resolvePlayUrl(playUrl: String): String
@@ -89,6 +92,13 @@ fun interface NextUpLoader {
 class PlayerOrchestration(
     private val controller: PlayerController,
     private val transport: () -> PlaybackTransport,
+    /**
+     * The session's decoder declaration carried on both playback verbs —
+     * a request INPUT only: the launch decision reads the SERVED answer's
+     * mode (state/Playback.kt onPlayed), so this never enters the machine
+     * as a state or event and the reduce law is untouched by it.
+     */
+    private val caps: String? = null,
     private val sender: BeaconSender = BeaconSender { },
     private val infoLoader: () -> InfoLoader = { InfoLoader { null } },
     private val nextUpLoader: () -> NextUpLoader = { NextUpLoader { null } },
@@ -424,7 +434,7 @@ class PlayerOrchestration(
 
     private suspend fun describeLeg(item: String) {
         val descriptor = try {
-            transport().playback(item)
+            transport().playback(item, caps)
         } catch (e: CancellationException) {
             throw e
         } catch (e: HttpException) {
@@ -444,7 +454,7 @@ class PlayerOrchestration(
 
     private suspend fun playLeg(item: String, isRetry: Boolean) {
         try {
-            dispatch(PlaybackEvent.Played(transport().play(item, isRetry).queued))
+            dispatch(PlaybackEvent.Played(transport().play(item, isRetry, caps).queued))
         } catch (e: CancellationException) {
             throw e
         } catch (e: HttpException) {

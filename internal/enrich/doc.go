@@ -38,7 +38,13 @@
 // legacy-repack paths serve complete + stale-master items BY DESIGN) — a
 // worker routes it to the lane driver, and the driver runs the
 // Deps.PackItem seam — wired flat in cmd/mellifera to the stream package, so
-// enrich never imports stream (Interface 2). A dispatch whose item's lease is
+// enrich never imports stream (Interface 2). Every entry carries the trailing
+// payload flag: the requested build mode
+// (false = the remux default, true = the transcode build) delivered into the
+// PackItem call verbatim — pure payload that only rides the task; the
+// duplicate-front absorption judges the item's stored streams state and never
+// reads it, so absorbing and forced behavior are identical whatever the flag.
+// A dispatch whose item's lease is
 // already held is dropped at the driver, its pending count reversed with it
 // (Stats stays balanced over the drop path). The lane holds the item's lease
 // for the run and RENEWS it while a long pack proceeds; it persists by

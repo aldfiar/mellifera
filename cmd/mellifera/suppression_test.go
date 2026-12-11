@@ -115,9 +115,9 @@ func supState(t *testing.T, ctx context.Context, st *store.Store, id string) str
 // supRecorder returns an enqueue seam that records every observed enqueue
 // (a stub lane: no pack ever runs, so any effect must come from the code
 // under test).
-func supRecorder() (func(string) error, *[]string) {
+func supRecorder() (func(string, bool) error, *[]string) {
 	seen := &[]string{}
-	return func(id string) error { *seen = append(*seen, id); return nil }, seen
+	return func(id string, _ bool) error { *seen = append(*seen, id); return nil }, seen
 }
 
 // TestEvictionSuppressesRefront is the churn-killer's core pin (eviction
@@ -282,7 +282,7 @@ func TestPlayClearsSuppression(t *testing.T) {
 	h := api.New(api.Deps{
 		AdminToken: "sup-play-token",
 		Store:      st,
-		Play:       newPlayClosure(st, enqueue, false, sup),
+		Play:       newPlayClosure(st, enqueue, &stream.Service{}, false, sup),
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)

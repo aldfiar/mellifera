@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ import (
 // playStub records every Deps.Play call and answers from a script.
 type playStub struct {
 	itemID      string
+	caps        []string
 	retry       bool
 	fromSeconds *float64
 	calls       int
@@ -26,10 +28,10 @@ type playStub struct {
 }
 
 // play returns the Deps.Play closure over the stub.
-func (p *playStub) play() func(context.Context, string, bool, *float64) (bool, error) {
-	return func(_ context.Context, itemID string, retry bool, fromSeconds *float64) (bool, error) {
+func (p *playStub) play() func(context.Context, string, []string, bool, *float64) (bool, error) {
+	return func(_ context.Context, itemID string, caps []string, retry bool, fromSeconds *float64) (bool, error) {
 		p.calls++
-		p.itemID, p.retry, p.fromSeconds = itemID, retry, fromSeconds
+		p.itemID, p.caps, p.retry, p.fromSeconds = itemID, caps, retry, fromSeconds
 		return p.queued, p.err
 	}
 }
@@ -50,7 +52,7 @@ func TestPlaybackVerbs(t *testing.T) {
 		Token:      "fresh-media-token",
 	}
 
-	newHandler := func(pb func(context.Context, string) (Playback, error), ps *playStub) http.Handler {
+	newHandler := func(pb func(context.Context, string, []string) (Playback, error), ps *playStub) http.Handler {
 		st := openAPIStore(t)
 		seedPlaybackItem(t, st, "it1")
 		deps := Deps{AdminToken: adminToken, Store: st, Playback: pb}
@@ -83,7 +85,7 @@ func TestPlaybackVerbs(t *testing.T) {
 
 	t.Run("get_descriptor_returns_and_never_mutates", func(t *testing.T) {
 		ps := &playStub{}
-		pb := func(context.Context, string) (Playback, error) { return descriptor, nil }
+		pb := func(context.Context, string, []string) (Playback, error) { return descriptor, nil }
 		resp := doRequest(t, newHandler(pb, ps), http.MethodGet, "/api/v1/items/it1/playback", "", adminToken)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want 200", resp.StatusCode)
@@ -128,7 +130,7 @@ func TestPlaybackVerbs(t *testing.T) {
 	})
 
 	t.Run("descriptor_without_voiceovers_has_empty_wire_field", func(t *testing.T) {
-		pb := func(context.Context, string) (Playback, error) {
+		pb := func(context.Context, string, []string) (Playback, error) {
 			return Playback{Mode: "direct", State: "none", PlayURL: "/media/it1/file.mp4?token=t"}, nil
 		}
 		resp := doRequest(t, newHandler(pb, nil), http.MethodGet, "/api/v1/items/it1/playback", "", adminToken)
@@ -155,7 +157,7 @@ func TestPlaybackVerbs(t *testing.T) {
 	})
 
 	t.Run("uncomposable_hls_omits_codecs", func(t *testing.T) {
-		pb := func(context.Context, string) (Playback, error) {
+		pb := func(context.Context, string, []string) (Playback, error) {
 			return Playback{Mode: "hls", State: "partial", PlayURL: "/media/it1/n0/index.m3u8?token=t"}, nil
 		}
 		resp := doRequest(t, newHandler(pb, nil), http.MethodGet, "/api/v1/items/it1/playback", "", adminToken)
@@ -226,7 +228,7 @@ func TestPlaybackVerbs(t *testing.T) {
 		if resp := doRequest(t, h, http.MethodPost, "/api/v1/items/missing/play", `{"retry":true}`, adminToken); resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("POST status = %d, want 404", resp.StatusCode)
 		}
-		pb := func(context.Context, string) (Playback, error) { return Playback{}, sql.ErrNoRows }
+		pb := func(context.Context, string, []string) (Playback, error) { return Playback{}, sql.ErrNoRows }
 		if resp := doRequest(t, newHandler(pb, nil), http.MethodGet, "/api/v1/items/missing/playback", "", adminToken); resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("GET status = %d, want 404", resp.StatusCode)
 		}
@@ -243,7 +245,7 @@ func TestPlaybackVerbs(t *testing.T) {
 	})
 
 	t.Run("browse_group_gates_both_verbs", func(t *testing.T) {
-		h := newHandler(func(context.Context, string) (Playback, error) { return descriptor, nil }, &playStub{queued: true})
+		h := newHandler(func(context.Context, string, []string) (Playback, error) { return descriptor, nil }, &playStub{queued: true})
 		if resp := doRequest(t, h, http.MethodGet, "/api/v1/items/it1/playback", "", ""); resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("unauthenticated GET status = %d, want 401", resp.StatusCode)
 		}
@@ -274,7 +276,7 @@ func TestPlaybackVerbs(t *testing.T) {
 		for _, tc := range cases {
 			tc := tc
 			t.Run(tc.name, func(t *testing.T) {
-				pb := func(context.Context, string) (Playback, error) {
+				pb := func(context.Context, string, []string) (Playback, error) {
 					return Playback{
 						Mode:        tc.mode,
 						State:       tc.state,
@@ -300,6 +302,35 @@ func TestPlaybackVerbs(t *testing.T) {
 					t.Fatalf("body = %s, want no state_reason field (omitempty)", raw)
 				}
 			})
+		}
+	})
+
+	// The caps axis: the additive caps query
+	// parameter rides to the closure RAW — absent = nil (the byte-identical
+	// legacy answer's mark), present = the exact comma-split tokens,
+	// unvalidated (even unknown vocabulary tokens pass through; ParseCaps
+	// ignores them domain-side).
+	t.Run("caps_absent_nil_and_present_raw_tokens", func(t *testing.T) {
+		var got []string
+		pb := func(_ context.Context, _ string, caps []string) (Playback, error) {
+			got = caps
+			return descriptor, nil
+		}
+		h := newHandler(pb, &playStub{})
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/items/it1/playback", "", adminToken)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("caps-absent status = %d, want 200", resp.StatusCode)
+		}
+		if got != nil {
+			t.Fatalf("caps = %v, want nil when the parameter is absent (the byte-identical legacy mark)", got)
+		}
+		resp = doRequest(t, h, http.MethodGet, "/api/v1/items/it1/playback?caps=hevc,mp4,max-width=1920,not-a-token", "", adminToken)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("caps-present status = %d, want 200", resp.StatusCode)
+		}
+		want := []string{"hevc", "mp4", "max-width=1920", "not-a-token"}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("caps = %v, want the raw tokens %v passed through unvalidated", got, want)
 		}
 	})
 }
@@ -348,6 +379,31 @@ func TestPlayGateRefusal(t *testing.T) {
 		}
 		if eb := decodeError(t, resp); eb.Error.Code != "nothing_failed" {
 			t.Fatalf("error code = %q, want nothing_failed", eb.Error.Code)
+		}
+	})
+
+	// The caps axis: the play verb carries the
+	// additive caps query parameter the same way — absent = nil, present =
+	// the raw comma-split tokens — and neither shape touches the refusal
+	// mapping above.
+	t.Run("caps_absent_nil_and_present_raw_tokens", func(t *testing.T) {
+		ps := &playStub{}
+		st := openAPIStore(t)
+		seedPlaybackItem(t, st, "it1")
+		h := New(Deps{AdminToken: adminToken, Store: st, Play: ps.play()})
+		resp := doRequest(t, h, http.MethodPost, "/api/v1/items/it1/play", ``, adminToken)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("caps-absent status = %d, want 200 (plain acknowledgement)", resp.StatusCode)
+		}
+		if ps.caps != nil {
+			t.Fatalf("caps = %v, want nil when the parameter is absent (the byte-identical legacy mark)", ps.caps)
+		}
+		resp = doRequest(t, h, http.MethodPost, "/api/v1/items/it1/play?caps=hevc", ``, adminToken)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("caps-present status = %d, want 200", resp.StatusCode)
+		}
+		if len(ps.caps) != 1 || ps.caps[0] != "hevc" {
+			t.Fatalf("caps = %v, want the raw token [hevc] passed through", ps.caps)
 		}
 	})
 }

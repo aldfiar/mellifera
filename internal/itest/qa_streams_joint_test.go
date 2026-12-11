@@ -57,7 +57,7 @@ func TestStreamsJoint(t *testing.T) {
 
 		// First real pack: ffmpeg fails on the garbage bytes → terminal
 		// pack_failed with the flat 30-day cooldown.
-		if err := enqueue(itemID); err != nil {
+		if err := enqueue(itemID, false); err != nil {
 			t.Fatalf("EnqueuePack: %v", err)
 		}
 		failed := pbAwaitStreams(t, w.st, itemID, "failed", 60*time.Second)
@@ -84,7 +84,7 @@ func TestStreamsJoint(t *testing.T) {
 
 		// Immediate retry: attempts advance, the cooldown stays FLAT (no
 		// doubling — the retry path would otherwise punish explicit retries).
-		if err := enqueue(itemID); err != nil {
+		if err := enqueue(itemID, false); err != nil {
 			t.Fatalf("retry EnqueuePack: %v", err)
 		}
 		deadline := time.Now().Add(60 * time.Second)
@@ -129,7 +129,7 @@ func TestStreamsJoint(t *testing.T) {
 		t.Cleanup(release) // never let a cleanup hang on a still-blocked worker
 		var calls atomic.Int32
 		entered := make(chan struct{}, 8)
-		pack := func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string) (pack.PackOutcome, error) {
+		pack := func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string, _ bool) (pack.PackOutcome, error) {
 			calls.Add(1)
 			entered <- struct{}{}
 			select {
@@ -137,12 +137,12 @@ func TestStreamsJoint(t *testing.T) {
 			case <-ctx.Done():
 				return pack.PackOutcome{}, ctx.Err()
 			}
-			build, err := w.media.Pack(ctx, itemID, absPath, ffprobe, voiceovers)
+			build, err := w.media.Pack(ctx, itemID, absPath, ffprobe, voiceovers, false)
 			return pack.PackOutcome{Playlist: build.Playlist, Nonce: build.Nonce}, err
 		}
 		qq := w.pbNewQueue(t, pack, leaseTTL)
 
-		if err := qq.EnqueuePack(itemID); err != nil {
+		if err := qq.EnqueuePack(itemID, false); err != nil {
 			t.Fatalf("EnqueuePack: %v", err)
 		}
 		select {
@@ -155,7 +155,7 @@ func TestStreamsJoint(t *testing.T) {
 		// A concurrent dispatch while the run is alive: blocked by the lease
 		// (kept alive by renewal — a broken renewal would have expired the
 		// lease at 1 TTL, and this dispatch would run concurrently).
-		if err := qq.EnqueuePack(itemID); err != nil {
+		if err := qq.EnqueuePack(itemID, false); err != nil {
 			t.Fatalf("concurrent EnqueuePack: %v", err)
 		}
 		deadline := time.Now().Add(10 * leaseTTL)
@@ -185,7 +185,7 @@ func TestStreamsJoint(t *testing.T) {
 		// doc sits at complete. Poll the DOC's nonce, not the state — the doc
 		// never left "complete" between runs, so a state-based await would
 		// return run 1's stale doc.
-		if err := qq.EnqueuePackRepack(itemID); err != nil {
+		if err := qq.EnqueuePackRepack(itemID, false); err != nil {
 			t.Fatalf("re-dispatch EnqueuePackRepack: %v", err)
 		}
 		deadline = time.Now().Add(60 * time.Second)
@@ -225,7 +225,7 @@ func TestStreamsJoint(t *testing.T) {
 			t.Fatalf("carry fixture not persisted")
 		}
 
-		if err := enqueue(itemID); err != nil {
+		if err := enqueue(itemID, false); err != nil {
 			t.Fatalf("EnqueuePack: %v", err)
 		}
 		pbAwaitStreams(t, w.st, itemID, "complete", 60*time.Second)

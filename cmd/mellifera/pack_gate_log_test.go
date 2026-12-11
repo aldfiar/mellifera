@@ -107,6 +107,76 @@ func TestPackGateLog(t *testing.T) {
 	}
 }
 
+// TestPackGateLogRatchet pins the job-start line under a canonical ratchet
+// deployment (opt-in knob off, transcode knob on): the verdict the line
+// renders is the one the job's BUILD MODE governs — the exact
+// logPackJobGate composition the PackItem closure runs — so a transcode job
+// logs gate=open beside the facts-only opt_in classification (never the
+// opt-in gate's codec_not_opted_in over a mode=transcode publish), the
+// transcode knob flipped off between enqueue and build renders the
+// transcode_disabled flip token, and a remux job keeps the opt-in gate's
+// verdict unchanged.
+func TestPackGateLogRatchet(t *testing.T) {
+	// The same real Matroska shape TestPackGateLog holds: hevc Main 10 +
+	// two aac LC — facts-only classification is opt_in under every leg.
+	ff := map[string]any{
+		"format": map[string]any{"format_name": "matroska,webm"},
+		"streams": []any{
+			map[string]any{"codec_type": "video", "codec_name": "hevc", "profile": "Main 10", "level": 120},
+			map[string]any{"codec_type": "audio", "codec_name": "aac", "profile": "LC"},
+			map[string]any{"codec_type": "audio", "codec_name": "aac", "profile": "LC"},
+		},
+	}
+
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	for _, tc := range []struct {
+		id            string
+		transcode     bool // the job's build mode
+		transcodeKnob bool // the transcode knob at job-start time
+		wantGate      string
+	}{
+		// The ratchet deployment's steady state: a transcode job's governing
+		// knob is enabled — open, whatever the opt-in knob says.
+		{"transcode_knob_on", true, true, "open"},
+		// The knob flipped off between enqueue and build: the flip token the
+		// refusal below carries — same posture, same judge.
+		{"transcode_knob_flipped_off", true, false, "transcode_disabled"},
+		// A remux job under the same knobs: the opt-in gate stays its judge.
+		{"remux_unchanged", false, true, "codec_not_opted_in"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			buf.Reset()
+			// The closure's exact composition: opt-in knob off (the ratchet
+			// deployment) on every leg.
+			logPackJobGate("itm_"+tc.id, ff, false, tc.transcode, tc.transcodeKnob)
+
+			var line string
+			for _, ln := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+				if strings.Contains(ln, `msg="pack: gate"`) && strings.Contains(ln, "item=itm_"+tc.id) {
+					if line != "" {
+						t.Fatalf("captured a second pack: gate line for %s; output:\n%s", tc.id, buf.String())
+					}
+					line = ln
+				}
+			}
+			if line == "" {
+				t.Fatalf("captured no pack: gate line for %s; output:\n%s", tc.id, buf.String())
+			}
+			// The classification stays facts-only while the gate carries the
+			// build mode's verdict.
+			for _, field := range []string{"class=opt_in", "gate=" + tc.wantGate} {
+				if !strings.Contains(line, field) {
+					t.Fatalf("gate line %q lacks %q", line, field)
+				}
+			}
+		})
+	}
+}
+
 // TestPackGateCodecsRendering pins the pure rendering helper's edge rules
 // beside the line pin (pack-manifest-audio D7): multiplicity counting,
 // profile-less codecs, unreadable stream entries skipped, and the compact

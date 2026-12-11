@@ -33,7 +33,7 @@ func TestDescribeLayout(t *testing.T) {
 			"playlist": "/media/it/n0/index.m3u8",
 			"layout":   "rendition",
 		})
-		mode, _, playURL, _, _, _, _, _, layout := s.Describe("it", d)
+		mode, _, playURL, _, _, _, _, _, layout := s.Describe("it", d, Caps{})
 		if mode != ModeHls {
 			t.Fatalf("mode = %q, want hls", mode)
 		}
@@ -51,7 +51,7 @@ func TestDescribeLayout(t *testing.T) {
 			"playlist": "/media/it/n0/index.m3u8",
 			"layout":   "single-variant",
 		})
-		mode, _, _, _, _, _, _, _, layout := s.Describe("it", d)
+		mode, _, _, _, _, _, _, _, layout := s.Describe("it", d, Caps{})
 		if mode != ModeHls {
 			t.Fatalf("mode = %q, want hls", mode)
 		}
@@ -67,7 +67,7 @@ func TestDescribeLayout(t *testing.T) {
 			"state":    StatePartial,
 			"playlist": "/media/it/n0/index.m3u8",
 		})
-		mode, _, playURL, _, _, _, _, _, layout := s.Describe("it", d)
+		mode, _, playURL, _, _, _, _, _, layout := s.Describe("it", d, Caps{})
 		if mode != ModeHls {
 			t.Fatalf("mode = %q, want hls", mode)
 		}
@@ -85,7 +85,7 @@ func TestDescribeLayout(t *testing.T) {
 			"playlist": "/media/it/n0/index.m3u8",
 			"layout":   42, // an unreadable record is no record at all
 		})
-		_, _, _, _, _, _, _, _, layout := s.Describe("it", d)
+		_, _, _, _, _, _, _, _, layout := s.Describe("it", d, Caps{})
 		if layout != "" {
 			t.Fatalf("layout = %q, want empty behind an unreadable record", layout)
 		}
@@ -98,7 +98,7 @@ func TestDescribeLayout(t *testing.T) {
 			"state":  StateFailed,
 			"layout": "rendition", // even a failed namespace that once carried one
 		}}
-		mode, _, _, _, _, _, _, _, layout := s.Describe("it", d)
+		mode, _, _, _, _, _, _, _, layout := s.Describe("it", d, Caps{})
 		if mode != ModeDirect {
 			t.Fatalf("mode = %q, want direct", mode)
 		}

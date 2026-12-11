@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,11 +18,19 @@ import (
 	"time"
 )
 
-// Pack remuxes one item's original file into fMP4-HLS (the D-3 pack lane) and
-// publishes the result atomically under a fresh build-nonce directory (D-5):
-// stream copy only — one video stream and every audio track, subtitles and
-// data streams dropped; no decode and no encode, ever. Head-first (D-4): the
-// first HeadChunk seconds are published playable (EVENT playlist, no ENDLIST)
+// Pack packages one item's original file into fMP4-HLS (the D-3 pack lane)
+// and publishes the result atomically under a fresh build-nonce directory
+// (D-5): one video stream and every audio track, subtitles and data streams
+// dropped. The build mode is the trailing transcode flag — false (the zero
+// value) is the remux default, a pure stream copy; true is the transcode
+// branch, which re-encodes the video to 8-bit 4:2:0 H.264 and per audio
+// track stream-copies aac/mp3 while encoding every other family to AAC —
+// encoding exists ONLY inside that branch (the direct floor stays
+// unconditional and byte-serving). Downstream of the ffmpeg args a
+// transcode build IS a normal build: same fMP4-HLS layout, composed master,
+// integrity guard, and retention law — the superseded remux follows the
+// ordinary retention, never a special case. Head-first (D-4): the first
+// HeadChunk seconds are published playable (EVENT playlist, no ENDLIST)
 // before the remainder packages; on completion the playlists rewrite
 // atomically to the grown, ENDLIST-terminated build — byte-identical for a
 // given published build. The single ffmpeg exec site of the whole system is
@@ -46,11 +55,13 @@ import (
 // is returned, so the caller persists no pointer.
 //
 // The flow reads from logs alone (pack-manifest-audio D7): the success return
-// logs ONE "streams: pack published" INFO line (item, nonce, layout, variants,
-// audio, codecs, probes) and any failure logs ONE "streams: pack failed" WARN
-// naming the failing stage — INV4-clean (item id and nonce are artifact
-// identifiers; no token, no play URL, no paths).
-func (s *Service) Pack(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string) (build Build, err error) {
+// logs ONE "streams: pack published" INFO line (item, nonce, mode, layout,
+// variants, audio, codecs, probes) and any failure logs ONE "streams: pack
+// failed" WARN naming the failing stage; a transcode build additionally logs
+// ONE bounded "streams: transcode progress" line per published chunk
+// (transcodeProgressLine) — a remux build logs none — INV4-clean (item id and
+// nonce are artifact identifiers; no token, no play URL, no paths).
+func (s *Service) Pack(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string, transcode bool) (build Build, err error) {
 	// The D7 error path: exactly ONE WARN per failed Pack, whatever the failing
 	// stage. A staged failure names its stage; anything earlier is "prepare".
 	defer func() {
@@ -89,11 +100,22 @@ func (s *Service) Pack(ctx context.Context, itemID, absPath string, ffprobe map[
 	tmp := filepath.Join(s.Root, itemID, ".tmp-"+nonce)
 	resolved := resolvableVoiceovers(voiceovers)
 	// The layout keys on TOTAL audio (fix-tv-unblock-2 D1/D2) — the
-	// rationale's canonical home is embeddedAudioCount.
-	embedded := s.embeddedAudioCount(ctx, absPath)
+	// rationale's canonical home is embeddedAudioCodecs.
+	audioCodecs := s.embeddedAudioCodecs(ctx, absPath)
+	embedded := len(audioCodecs)
 	vs := variantLayout(embedded, len(resolved))
+	// The transcode branch's per-stream audio verdicts (transcodeAudioArgs)
+	// cover the sidecars too — each voiceover rendition is judged by its own
+	// probed codec. A remux build needs none of the names.
+	if transcode {
+		audioCodecs = append(audioCodecs, s.voiceoverAudioCodecs(ctx, resolved)...)
+	}
+	mode := modeRemux
+	if transcode {
+		mode = modeTranscode
+	}
 
-	codecs, probes, err := s.packInto(ctx, itemID, nonce, absPath, ffprobe, embedded, resolved, vs, tmp, final)
+	codecs, probes, err := s.packInto(ctx, itemID, nonce, absPath, ffprobe, embedded, resolved, vs, tmp, final, transcode, audioCodecs)
 	if err != nil {
 		os.RemoveAll(tmp) // best-effort cleanup; nothing is referenced yet
 		os.RemoveAll(final)
@@ -103,6 +125,7 @@ func (s *Service) Pack(ctx context.Context, itemID, absPath string, ffprobe map[
 	slog.Info("streams: pack published",
 		"item", itemID,
 		"nonce", nonce,
+		"mode", mode,
 		"layout", layoutName(vs),
 		"variants", len(vs),
 		"audio", len(vs)-1, // the composed master's EXT-X-MEDIA members (composeMaster)
@@ -114,8 +137,17 @@ func (s *Service) Pack(ctx context.Context, itemID, absPath string, ffprobe map[
 		Nonce:    nonce,
 		Codecs:   codecs,
 		Layout:   layoutName(vs),
+		Mode:     mode,
 	}, nil
 }
+
+// The two build modes of the pack lane (D2): modeRemux is the default — a
+// pure stream copy; modeTranscode is the caller-requested re-encode branch.
+// They name the published record's Mode and the publish line's mode field.
+const (
+	modeRemux     = "remux"
+	modeTranscode = "transcode"
+)
 
 // variantPlaylist is one build's playlist slot in the one layout the lane
 // publishes (D3 — every fresh build, single-variant or rendition, publishes
@@ -133,7 +165,7 @@ type variantPlaylist struct {
 }
 
 // variantLayout resolves the playlist slots for TOTAL audio (fix-tv-unblock-2
-// D2; the embedded count's rationale is embeddedAudioCount's): a rendition
+// D2; the embedded count's rationale is embeddedAudioCodecs's): a rendition
 // build has total+1 variants — rend0 the video, rend1..rendEmbedded the
 // embedded audio in source order, then one per voiceover — mirroring
 // renditionMap's var_stream_map; total <= 1 is the single-variant degenerate
@@ -154,28 +186,54 @@ func variantLayout(embedded, sidecars int) []variantPlaylist {
 	return vs
 }
 
-// embeddedAudioCount probes the ORIGINAL file once at build time and counts
-// its audio streams — the CANONICAL home of the embedded-audio rationale
-// (fix-tv-unblock-2 D1; Pack and variantLayout point here): the variant
-// mapping must match the file's real stream count or the remux fails, so the
-// file is ground truth at build time and the stored facts stay the read-side
-// source, never re-probed here (describe.go's read-side paths untouched). A
-// failed probe — or an absent ffprobe — fails open to 0: the layout decision
+// embeddedAudioCodecs probes the ORIGINAL file once at build time and returns
+// its audio streams' codec names in source order — the CANONICAL home of the
+// embedded-audio rationale (fix-tv-unblock-2 D1; Pack and variantLayout point
+// here): the variant mapping must match the file's real stream count or the
+// pack fails, so the file is ground truth at build time and the stored facts
+// stay the read-side source, never re-probed here (describe.go's read-side
+// paths untouched). The count (len) drives the layout; the names drive the
+// transcode branch's per-stream audio verdicts (transcodeAudioArgs). A failed
+// probe — or an absent ffprobe — fails open to nil: the layout decision
 // degrades to the legacy sidecar discriminator and the pack never fails on
 // the probe. The probe is layout-decision work, not per-variant compose
 // cost: it does not ride the publish line's probes field (D7).
-func (s *Service) embeddedAudioCount(ctx context.Context, absPath string) int {
+func (s *Service) embeddedAudioCodecs(ctx context.Context, absPath string) []string {
 	streams, err := s.probeMediaStreams(ctx, absPath)
 	if err != nil {
-		return 0 // fail-open: the decision rides the sidecar count alone
+		return nil // fail-open: the decision rides the sidecar count alone
 	}
-	n := 0
+	var codecs []string
 	for _, st := range streams {
-		if st["codec_type"] == "audio" {
-			n++
+		if st["codec_type"] != "audio" {
+			continue
 		}
+		name, _ := st["codec_name"].(string)
+		codecs = append(codecs, name)
 	}
-	return n
+	return codecs
+}
+
+// voiceoverAudioCodecs probes each resolvable voiceover sidecar's first audio
+// stream (the transcode branch judges every audio rendition by its own source
+// codec — D4's per-stream verdict). A sidecar whose codec cannot be probed
+// yields "" — the encode verdict: copying an unknown codec can produce an
+// unplayable track, encoding to AAC always produces a valid one.
+func (s *Service) voiceoverAudioCodecs(ctx context.Context, voiceovers []string) []string {
+	codecs := make([]string, 0, len(voiceovers))
+	for _, p := range voiceovers {
+		codec := "" // fail-open: encode an unknown codec
+		if streams, err := s.probeMediaStreams(ctx, p); err == nil {
+			for _, st := range streams {
+				if st["codec_type"] == "audio" {
+					codec, _ = st["codec_name"].(string)
+					break
+				}
+			}
+		}
+		codecs = append(codecs, codec)
+	}
+	return codecs
 }
 
 // layoutName names the build's layout in the D7 flow vocabulary: the
@@ -252,16 +310,19 @@ func resolvableVoiceovers(paths []string) []string {
 // from its first served byte, and the tail merge keeps rewriting only the
 // variant playlists — the master is complete at birth. Both compositions are
 // fail-open and never fail the pack. Returned with the codec record is the
-// ffprobe invocation count (the D7 log line's probes field). Every error is
-// tagged with its failing stage (stageErr) for the D7 WARN.
-func (s *Service) packInto(ctx context.Context, itemID, nonce, absPath string, ffprobe map[string]any, embedded int, voiceovers []string, vs []variantPlaylist, tmp, final string) ([]string, int, error) {
+// ffprobe invocation count (the D7 log line's probes field). On a transcode
+// build each published chunk logs its bounded progress line
+// (transcodeProgressLine): chunk 1 at the head-first publish, the remaining
+// chunk boundaries when the tail publishes. Every error is tagged with its
+// failing stage (stageErr) for the D7 WARN.
+func (s *Service) packInto(ctx context.Context, itemID, nonce, absPath string, ffprobe map[string]any, embedded int, voiceovers []string, vs []variantPlaylist, tmp, final string, transcode bool, audioCodecs []string) ([]string, int, error) {
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		return nil, 0, stageErr("prepare", fmt.Errorf("stream: create build dir: %w", err))
 	}
 	if err := mkdirVariantDirs(tmp, vs); err != nil {
 		return nil, 0, stageErr("prepare", err)
 	}
-	if err := s.runFFmpeg(ctx, packHeadArgs(absPath, embedded, voiceovers, s.HeadChunk, s.SegmentTime, tmp)); err != nil {
+	if err := s.runFFmpeg(ctx, packHeadArgs(absPath, embedded, voiceovers, s.HeadChunk, s.SegmentTime, tmp, transcode, audioCodecs)); err != nil {
 		return nil, 0, stageErr("ffmpeg-head", err)
 	}
 	heads := make([][]byte, len(vs))
@@ -290,13 +351,50 @@ func (s *Service) packInto(ctx context.Context, itemID, nonce, absPath string, f
 		// The whole file is the head chunk: finalize the head playlist(s) and
 		// publish the build. This is the ONLY playlist write that is not a
 		// merge (still atomic, still one rename into final).
-		return codecs, probes, publishHeadOnly(tmp, final, vs, heads)
+		if err := publishHeadOnly(tmp, final, vs, heads); err != nil {
+			return nil, probes, err
+		}
+		if transcode {
+			transcodeProgressLine(itemID, nonce, 1, dur, s.HeadChunk.Seconds())
+		}
+		return codecs, probes, nil
 	}
 
 	if err := os.Rename(tmp, final); err != nil { // atomic publish of the partial build
 		return nil, probes, stageErr("rename", fmt.Errorf("stream: publish head: %w", err))
 	}
-	return codecs, probes, s.packTail(ctx, itemID, nonce, absPath, embedded, voiceovers, final, vs, heads)
+	if transcode {
+		transcodeProgressLine(itemID, nonce, 1, dur, s.HeadChunk.Seconds())
+	}
+	err := s.packTail(ctx, itemID, nonce, absPath, embedded, voiceovers, final, vs, heads, transcode, audioCodecs)
+	if err == nil && transcode {
+		// The tail published the whole remainder: every chunk boundary from 2
+		// to the total chunk count is now on disk — one bounded line each
+		// (transcodeProgressLine stays silent without a stored duration).
+		total := int(math.Ceil(dur / s.HeadChunk.Seconds()))
+		for chunk := 2; chunk <= total; chunk++ {
+			transcodeProgressLine(itemID, nonce, chunk, dur, s.HeadChunk.Seconds())
+		}
+	}
+	return codecs, probes, err
+}
+
+// transcodeProgressLine logs ONE bounded "streams: transcode progress" INFO
+// line for a published chunk (D6): item, nonce, the 1-based chunk index, and
+// the percent computed arithmetically from the chunk boundary against the
+// stored format.duration — no ffmpeg -progress parsing, no per-segment spam;
+// the whole flow stays within ~one line per HeadChunk of content. A remux
+// build never calls this; a build without a stored duration stays silent (no
+// percent, no line). INV4-clean: item id and nonce are artifact identifiers.
+func transcodeProgressLine(itemID, nonce string, chunk int, dur, head float64) {
+	if dur <= 0 {
+		return
+	}
+	pct := math.Round(float64(chunk) * head / dur * 100)
+	if pct > 100 {
+		pct = 100
+	}
+	slog.Info("streams: transcode progress", "item", itemID, "nonce", nonce, "chunk", chunk, "percent", int(pct))
 }
 
 // probeVariants ffprobes each variant's head playlist in tmp (one ffprobe per
@@ -355,8 +453,9 @@ func publishHeadOnly(tmp, final string, vs []variantPlaylist, heads [][]byte) er
 // packTail runs the tail phase into its own tmp directory and folds it into
 // the published partial build: every variant's tail playlist is merged over
 // the head's (entries re-pointed into t/), atomically. From here the build is
-// complete (ENDLIST). Errors are stage-tagged (D7).
-func (s *Service) packTail(ctx context.Context, itemID, nonce, absPath string, embedded int, voiceovers []string, final string, vs []variantPlaylist, heads [][]byte) error {
+// complete (ENDLIST). The build mode rides the tail args exactly as the head
+// args. Errors are stage-tagged (D7).
+func (s *Service) packTail(ctx context.Context, itemID, nonce, absPath string, embedded int, voiceovers []string, final string, vs []variantPlaylist, heads [][]byte, transcode bool, audioCodecs []string) error {
 	tailTmp := filepath.Join(s.Root, itemID, ".tmp-tail-"+nonce)
 	if err := os.MkdirAll(tailTmp, 0o755); err != nil {
 		return stageErr("prepare", fmt.Errorf("stream: create tail dir: %w", err))
@@ -364,7 +463,7 @@ func (s *Service) packTail(ctx context.Context, itemID, nonce, absPath string, e
 	if err := mkdirVariantDirs(tailTmp, vs); err != nil {
 		return stageErr("prepare", err)
 	}
-	if err := s.runFFmpeg(ctx, packTailArgs(absPath, embedded, voiceovers, s.HeadChunk, s.SegmentTime, tailTmp)); err != nil {
+	if err := s.runFFmpeg(ctx, packTailArgs(absPath, embedded, voiceovers, s.HeadChunk, s.SegmentTime, tailTmp, transcode, audioCodecs)); err != nil {
 		os.RemoveAll(tailTmp)
 		return stageErr("ffmpeg-tail", err)
 	}
@@ -396,26 +495,76 @@ func (s *Service) packTail(ctx context.Context, itemID, nonce, absPath string, e
 	return nil
 }
 
-// packHeadArgs builds the head-phase ffmpeg argument slice: the first
-// HeadChunk seconds, stream-copy remux to fMP4-HLS (D-3), EVENT playlist with
-// ENDLIST omitted (D-4 — its absence marks a partial build). More than one
-// audio stream (embedded plus resolvable voiceovers, fix-tv-unblock-2) drives
-// the multi-variant rendition build (renditionArgs); the single-variant branch
-// writes the playlist, init segment, and segments under outDir/rend0/ (D3 —
-// the root stays the composed master's alone), its -map 0:a mapping exactly
-// the one stream. Pure.
-func packHeadArgs(src string, embedded int, voiceovers []string, head, segmentTime time.Duration, outDir string) []string {
-	if embedded+len(voiceovers) > 1 {
-		return renditionArgs(src, voiceovers, embedded, head, segmentTime, outDir, false)
+// transcodeVideoArgs is the transcode branch's video posture (D2): re-encode
+// to universally decodable 8-bit 4:2:0 H.264 — libx264 at crf 22 (the default
+// within the 21–23 band, a builder constant, never a knob), veryfast preset
+// (the latency/cost posture). Pure.
+func transcodeVideoArgs() []string {
+	return []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p"}
+}
+
+// audioCopyable reports whether an output audio stream with source codec name
+// remuxes into every MSE target: aac and mp3 are stream-copied (byte-cheap,
+// exactly the remux posture for them); every other family encodes. Pure.
+func audioCopyable(codec string) bool {
+	return codec == "aac" || codec == "mp3"
+}
+
+// transcodeAudioArgs returns the per-output-audio codec flags for the given
+// source codecs in OUTPUT order (D4: each audio rendition gets its own
+// verdict — a mixed aac+ac3 source copies one and encodes the other):
+// aac/mp3 stream-copy, every other family encodes to native-ffmpeg AAC.
+// One audio output takes the un-indexed form; several take the per-stream
+// -c:a:i form the var_stream_map build maps in the same order. An unknown
+// or unprobeable codec ("") encodes — the safe verdict. Pure.
+func transcodeAudioArgs(codecs []string) []string {
+	flag := func(codec string) string {
+		if audioCopyable(codec) {
+			return "copy"
+		}
+		return "aac"
 	}
-	return []string{
+	if len(codecs) == 1 {
+		return []string{"-c:a", flag(codecs[0])}
+	}
+	out := make([]string, 0, 2*len(codecs))
+	for i, codec := range codecs {
+		out = append(out, fmt.Sprintf("-c:a:%d", i), flag(codec))
+	}
+	return out
+}
+
+// packHeadArgs builds the head-phase ffmpeg argument slice: the first
+// HeadChunk seconds to fMP4-HLS (D-3), EVENT playlist with ENDLIST omitted
+// (D-4 — its absence marks a partial build). The remux default stream-copies
+// everything; the transcode branch re-encodes the video
+// (transcodeVideoArgs) and judges each audio output stream separately
+// (transcodeAudioArgs). More than one audio stream (embedded plus resolvable
+// voiceovers, fix-tv-unblock-2) drives the multi-variant rendition build
+// (renditionArgs); the single-variant branch writes the playlist, init
+// segment, and segments under outDir/rend0/ (D3 — the root stays the composed
+// master's alone), its -map 0:a mapping exactly the one stream. Pure.
+func packHeadArgs(src string, embedded int, voiceovers []string, head, segmentTime time.Duration, outDir string, transcode bool, audioCodecs []string) []string {
+	if embedded+len(voiceovers) > 1 {
+		return renditionArgs(src, voiceovers, embedded, head, segmentTime, outDir, false, transcode, audioCodecs)
+	}
+	args := []string{
 		"-nostdin",
 		"-i", src,
 		"-t", strconv.FormatFloat(head.Seconds(), 'f', 3, 64),
 		"-map", "0:v:0",
 		"-map", "0:a",
 		"-sn", "-dn",
-		"-c", "copy",
+	}
+	if transcode {
+		args = append(args, transcodeVideoArgs()...)
+		if len(audioCodecs) > 0 { // a probed audio source; none probed → the muxer's default AAC encode
+			args = append(args, transcodeAudioArgs(audioCodecs[:1])...)
+		}
+	} else {
+		args = append(args, "-c", "copy")
+	}
+	return append(args,
 		"-f", "hls",
 		"-hls_time", strconv.FormatFloat(segmentTime.Seconds(), 'f', 3, 64),
 		"-hls_playlist_type", "event",
@@ -424,27 +573,36 @@ func packHeadArgs(src string, embedded int, voiceovers []string, head, segmentTi
 		"-hls_fmp4_init_filename", "init.mp4",
 		"-hls_segment_filename", filepath.Join(outDir, "rend0", "seg-%05d.m4s"),
 		filepath.Join(outDir, "rend0", "index.m3u8"),
-	}
+	)
 }
 
 // packTailArgs builds the tail-phase ffmpeg argument slice: the remainder from
-// HeadChunk onward, identical remux flags so the artifact shape matches
-// (renditionArgs past one audio stream). -hls_list_size 0 makes the tail
-// playlist unbounded — the ffmpeg default window of 5 would publish only the
-// last five entries as the complete ENDLIST build, stranding every pre-window
-// tail segment and faking the duration. Pure.
-func packTailArgs(src string, embedded int, voiceovers []string, head, segmentTime time.Duration, outDir string) []string {
+// HeadChunk onward, identical codec and hls flags so the artifact shape
+// matches (renditionArgs past one audio stream). -hls_list_size 0 makes the
+// tail playlist unbounded — the ffmpeg default window of 5 would publish only
+// the last five entries as the complete ENDLIST build, stranding every
+// pre-window tail segment and faking the duration. Pure.
+func packTailArgs(src string, embedded int, voiceovers []string, head, segmentTime time.Duration, outDir string, transcode bool, audioCodecs []string) []string {
 	if embedded+len(voiceovers) > 1 {
-		return renditionArgs(src, voiceovers, embedded, head, segmentTime, outDir, true)
+		return renditionArgs(src, voiceovers, embedded, head, segmentTime, outDir, true, transcode, audioCodecs)
 	}
-	return []string{
+	args := []string{
 		"-nostdin",
 		"-ss", strconv.FormatFloat(head.Seconds(), 'f', 3, 64),
 		"-i", src,
 		"-map", "0:v:0",
 		"-map", "0:a",
 		"-sn", "-dn",
-		"-c", "copy",
+	}
+	if transcode {
+		args = append(args, transcodeVideoArgs()...)
+		if len(audioCodecs) > 0 { // a probed audio source; none probed → the muxer's default AAC encode
+			args = append(args, transcodeAudioArgs(audioCodecs[:1])...)
+		}
+	} else {
+		args = append(args, "-c", "copy")
+	}
+	return append(args,
 		"-f", "hls",
 		"-hls_time", strconv.FormatFloat(segmentTime.Seconds(), 'f', 3, 64),
 		"-hls_list_size", "0",
@@ -452,7 +610,7 @@ func packTailArgs(src string, embedded int, voiceovers []string, head, segmentTi
 		"-hls_fmp4_init_filename", "init.mp4",
 		"-hls_segment_filename", filepath.Join(outDir, "rend0", "seg-%05d.m4s"),
 		filepath.Join(outDir, "rend0", "index.m3u8"),
-	}
+	)
 }
 
 // renditionArgs builds the multi-variant argument slice (serial-watch-flow
@@ -462,9 +620,12 @@ func packTailArgs(src string, embedded int, voiceovers []string, head, segmentTi
 // audio first, one -map 0:a:i per stream in source order, then the voiceovers
 // in document order) is a separate audio-only variant joined into one
 // EXT-X-MEDIA group (renditionMap) — the master playlist's audio tracks in
-// hls.js. Stream copy everywhere; seek switches to the tail phase (no EVENT
-// flags, -hls_list_size 0 — see packTailArgs). Pure.
-func renditionArgs(src string, voiceovers []string, embedded int, head, segmentTime time.Duration, outDir string, seek bool) []string {
+// hls.js. The remux default stream-copies every variant; the transcode branch
+// re-encodes the video and judges each audio output stream by its own source
+// codec (transcodeAudioArgs — voiceover inputs ride the same per-track rule).
+// Seek switches to the tail phase (no EVENT flags, -hls_list_size 0 — see
+// packTailArgs). Pure.
+func renditionArgs(src string, voiceovers []string, embedded int, head, segmentTime time.Duration, outDir string, seek bool, transcode bool, audioCodecs []string) []string {
 	t := strconv.FormatFloat(head.Seconds(), 'f', 3, 64)
 	args := []string{"-nostdin"}
 	// The tail seek is an INPUT option and so applies per input: every source
@@ -490,9 +651,14 @@ func renditionArgs(src string, voiceovers []string, embedded int, head, segmentT
 	for i := range voiceovers {
 		args = append(args, "-map", strconv.Itoa(i+1)+":a:0")
 	}
+	args = append(args, "-sn", "-dn")
+	if transcode {
+		args = append(args, transcodeVideoArgs()...)
+		args = append(args, transcodeAudioArgs(audioCodecs)...)
+	} else {
+		args = append(args, "-c", "copy")
+	}
 	args = append(args,
-		"-sn", "-dn",
-		"-c", "copy",
 		"-var_stream_map", renditionMap(embedded, len(voiceovers)),
 		"-f", "hls",
 		"-hls_time", strconv.FormatFloat(segmentTime.Seconds(), 'f', 3, 64),

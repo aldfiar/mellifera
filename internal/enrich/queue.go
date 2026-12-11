@@ -378,7 +378,7 @@ func (q *Queue) drainShared(ctx context.Context) {
 // dispatch routes one taken task to its lane's driver.
 func (q *Queue) dispatch(ctx context.Context, t laneTask) {
 	if t.streams {
-		q.workStreams(ctx, t.rowID, t.force)
+		q.workStreams(ctx, t.rowID, t.force, t.transcode)
 		return
 	}
 	q.workItem(ctx, t.rowID)

@@ -112,7 +112,7 @@ func pubNewWorld(t *testing.T) *pubWorld {
 		// credential to the zero Viewer and every descriptor fetch below
 		// 404s before its own assertions could run.
 		Identity: identity.NewService(st, time.Now),
-		Playback: func(ctx context.Context, itemID string) (api.Playback, error) {
+		Playback: func(ctx context.Context, itemID string, _ []string) (api.Playback, error) {
 			row, err := st.GetItem(ctx, itemID, access.System())
 			if err != nil {
 				return api.Playback{}, err
@@ -121,7 +121,7 @@ func pubNewWorld(t *testing.T) *pubWorld {
 			if err := json.Unmarshal(row.Document, &doc); err != nil {
 				return api.Playback{}, err
 			}
-			mode, state, playURL, sections, voiceovers, stateReason, _, _, _ := media.Describe(itemID, doc)
+			mode, state, playURL, sections, voiceovers, stateReason, _, _, _ := media.Describe(itemID, doc, stream.Caps{})
 			tok, _ := media.Issue(itemID, time.Now())
 			return api.Playback{Mode: mode, State: state, PlayURL: playURL, StateReason: stateReason, Sections: sections, Voiceovers: voiceovers, Token: tok}, nil
 		},

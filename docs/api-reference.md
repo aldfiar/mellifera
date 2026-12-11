@@ -396,20 +396,60 @@ cannot) — plus an additive `state_reason`
 direct floor's `play_url` is always present, and `<video>`-native floors
 keep the classic shape with no `state_reason`.
 
+Additive `caps` query parameter (capability-driven-serving, additive —
+parameterless requests stay byte-identical legacy): raw comma-separated
+client capability tokens, passed through split-only (the api never judges
+them; `stream.ParseCaps` owns the closed vocabulary — containers
+`mp4`/`matroska`/`webm`, video `h264`/`hevc`/`vp8`/`vp9`/`av1`, audio
+`aac`/`mp3`/`ac3`/`eac3`/`flac`/`opus`/`vorbis`/`dts`/`truehd`, plus the
+TV-only limits `max-width=`, `max-height=`, `profiles=<name>`; unknown
+tokens are ignored and zero tokens parse to the legacy caps-absent path).
+The parsed declaration applies the monotone caps floor — UPGRADE-ONLY: a
+stored answer the declaration covers (container native or declared, the
+declared codecs covering the pack output's exact streams, no audio
+sidecars, no fact veto — ten-bit H.264, the TV decode limits, named
+profiles) is answered as `mode: direct` with the direct floor's original
+play URL; anything not covered comes back untouched (the rule never
+downgrades). The SPA composes its tokens once per session from a
+`MediaSource.isTypeSupported` probe (`web/src/lib/playerCaps.ts`); the
+Android TV client sends its device-facts-derived set. Side effect carried
+over from the lazy-repack law, extended by the same change: under
+`MELLIFERA_STREAM_TRANSCODE=on`, a GET whose caps lack `hevc` against a
+COMPLETE pack that names hevc enqueues exactly ONE transcode repack (the
+per-item lease absorbs repeats) — the answer still serves the old build.
+
 ### `POST /api/v1/items/{id}/play` — play / retry packaging (browse group)
 
 The write half. Body: `{}` (plain play acknowledgement; the SPA's
 pack-on-play also sends `{"retry":false}` when the descriptor says the
 floor is preparing) or `{"retry":true}` (re-enqueue a failed packaging
 run — `{"queued":true}` when one existed) or `{"from_seconds":…}`
-(accepted, reserved — a v1 no-op). `404` unknown item; nil closure → `503`.
+(accepted, reserved — a v1 no-op). Same additive `caps` query parameter as
+the descriptor GET. `404` unknown item; nil closure → `503`.
 
-Refusal family (`playback-capability-gate`): when the pack gate refuses
-the retry, the answer is `400` in the same family as `nothing_failed` —
-`error.code` is the gate token (`codec_not_opted_in` | `codec_unsupported`,
-exactly the descriptor's `state_reason` vocabulary) with `retryable: false`
-(the typed `refusal.PlayRefusal`, `internal/refusal`). Nothing is
-re-enqueued; the SPA renders the descriptor's matching unsupported banner.
+Payload law (capability-driven-serving): the request's parsed caps decide
+the build mode every enqueue this play makes — under the enabled
+`MELLIFERA_STREAM_TRANSCODE` knob, a caps-present request whose declaration
+lacks a codec the stored pack names judges as a TRANSCODE dispatch (riding
+the forced seam, the opt-in codec gate out of the way; the build-time gate
+re-judges the transcode mode); everything else stays the remux default.
+
+Refusal family (`playback-capability-gate`; build-time judging unified by
+capability-driven-serving's single `packGateVerdict`): when the pack gate
+refuses the retry, the answer is `400` in the same family as
+`nothing_failed` — `error.code` is the gate token
+(`codec_not_opted_in` | `codec_unsupported`, exactly the descriptor's
+`state_reason` vocabulary) with `retryable: false` (the typed
+`refusal.PlayRefusal`, `internal/refusal`). Nothing is re-enqueued; the SPA
+renders the descriptor's matching unsupported banner. The build-time half:
+a job enqueued under an enabled knob re-consults the same judge right
+before Pack — a transcode-mode job answers to the transcode knob alone
+(knob flipped off between enqueue and build → `transcode_disabled` on the
+persisted failed state, NO `pack_failed` ledger row; re-enabling the knob,
+the next ratchet-triggering request re-enqueues with no manual step), a
+remux-mode job keeps the opt-in gate verbatim. The refusal vocabulary is
+unchanged by that flip token — a failed state keeps its value and its
+retry affordance.
 
 ### `POST /api/v1/playback-events` — playback failure beacon (browse group)
 

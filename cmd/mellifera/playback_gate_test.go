@@ -24,11 +24,33 @@ import (
 
 // Gate-fixture ffprobe blobs (synthetic verbatim facts — the same shapes
 // TestPackGate judges): an opt-in HEVC MKV the knob gates, and a gate-open
-// h264/aac MKV the pack lane may always serve.
+// h264/aac MKV the pack lane may always serve. gateFfHevcMain carries the
+// profile/level facts the codecs composition needs, so the legacy read-side
+// half answers and the payload law's pack-codec leg has an HEVC name to
+// judge.
 const (
-	gateFfOptIn = `{"streams":[{"codec_type":"video","codec_name":"hevc","pix_fmt":"yuv420p10le"},{"codec_type":"audio","codec_name":"aac"}],"format":{"format_name":"matroska,webm"}}`
-	gateFfOpen  = `{"streams":[{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"},{"codec_type":"audio","codec_name":"aac"}],"format":{"format_name":"matroska,webm"}}`
+	gateFfOptIn    = `{"streams":[{"codec_type":"video","codec_name":"hevc","pix_fmt":"yuv420p10le"},{"codec_type":"audio","codec_name":"aac"}],"format":{"format_name":"matroska,webm"}}`
+	gateFfOpen     = `{"streams":[{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"},{"codec_type":"audio","codec_name":"aac"}],"format":{"format_name":"matroska,webm"}}`
+	gateFfHevcMain = `{"streams":[{"codec_type":"video","codec_name":"hevc","profile":"Main","level":93,"codec_tag_string":"[0][0][0][0]"},{"codec_type":"audio","codec_name":"aac","profile":"LC"}],"format":{"format_name":"matroska,webm"}}`
 )
+
+// enqueueObs is one recorded enqueue: the item id and the payload bit (the
+// lane family's trailing transcode bool) the seam received.
+type enqueueObs struct {
+	id        string
+	transcode bool
+}
+
+// recEnqueue returns an enqueue seam recording every observed (id, payload
+// bit) pair — the payload-law stubs' shared recorder. No pack ever runs, so
+// any ledger row on a tested path could only come from the code under test.
+func recEnqueue() (func(string, bool) error, *[]enqueueObs) {
+	obs := &[]enqueueObs{}
+	return func(id string, transcode bool) error {
+		*obs = append(*obs, enqueueObs{id: id, transcode: transcode})
+		return nil
+	}, obs
+}
 
 // gateSeedStore opens a fresh store and seeds one library with the given
 // items (id → document).
@@ -80,7 +102,9 @@ func gateStreamsDoc(ff, state, nonce string) map[string]any {
 // state_reason token and enqueues nothing, the same item with the knob on
 // re-enqueues and answers the 202 shape, a gate-open item behaves exactly as
 // before, and nothing-failed still reads (false, nil). A refusal writes no
-// ledger row.
+// ledger row. The payload cases: the
+// caller-judged payload law bit rides the retry — false carries the remux
+// default, true enqueues the transcode dispatch without the opt-in knob.
 func TestPlayRetryGate(t *testing.T) {
 	st, ctx := gateSeedStore(t, map[string]map[string]any{
 		"it_optin": gateStreamsDoc(gateFfOptIn, "failed", "n1"),
@@ -88,11 +112,10 @@ func TestPlayRetryGate(t *testing.T) {
 		"it_none":  gateStreamsDoc(gateFfOpen, "none", ""),
 	})
 
-	// enqueue records every observed enqueue; the stub means no build ever
-	// runs, so any ledger row on this path could only come from the closure
-	// itself — the hard negative below reads the real store.
-	enqueued := []string{}
-	enqueue := func(id string) error { enqueued = append(enqueued, id); return nil }
+	// enqueue records every observed (id, payload bit) pair; the stub means
+	// no build ever runs, so any ledger row on this path could only come from
+	// the closure itself — the hard negative below reads the real store.
+	enqueue, enqueued := recEnqueue()
 
 	row := func(id string) store.Item {
 		t.Helper()
@@ -104,8 +127,8 @@ func TestPlayRetryGate(t *testing.T) {
 	}
 
 	t.Run("knob_off_optin_refuses_with_its_token", func(t *testing.T) {
-		enqueued = nil
-		queued, err := retryFailedPack(ctx, st, enqueue, row("it_optin"), false)
+		*enqueued = nil
+		queued, err := retryFailedPack(ctx, st, enqueue, row("it_optin"), false, false)
 		if queued {
 			t.Fatal("queued = true, want false for a knob-off opt-in item")
 		}
@@ -116,8 +139,8 @@ func TestPlayRetryGate(t *testing.T) {
 		if gateRefusal.Reason != "codec_not_opted_in" {
 			t.Errorf("Reason = %q, want codec_not_opted_in (the descriptor's own token)", gateRefusal.Reason)
 		}
-		if len(enqueued) != 0 {
-			t.Errorf("enqueued = %v, want nothing on a refusal", enqueued)
+		if len(*enqueued) != 0 {
+			t.Errorf("enqueued = %v, want nothing on a refusal", *enqueued)
 		}
 		// Hard negative (D4): a policy refusal never poisons — no pack_failed
 		// ledger row may exist for the refused item.
@@ -135,35 +158,58 @@ func TestPlayRetryGate(t *testing.T) {
 	})
 
 	t.Run("knob_on_same_item_reenqueues_202_shape", func(t *testing.T) {
-		enqueued = nil
-		queued, err := retryFailedPack(ctx, st, enqueue, row("it_optin"), true)
+		*enqueued = nil
+		queued, err := retryFailedPack(ctx, st, enqueue, row("it_optin"), true, false)
 		if !queued || err != nil {
 			t.Fatalf("retry = (%v, %v), want (true, nil) — the 202 shape", queued, err)
 		}
-		if len(enqueued) != 1 || enqueued[0] != "it_optin" {
-			t.Errorf("enqueued = %v, want exactly it_optin re-enqueued", enqueued)
+		if len(*enqueued) != 1 || (*enqueued)[0].id != "it_optin" || (*enqueued)[0].transcode {
+			t.Errorf("enqueued = %v, want exactly it_optin re-enqueued with the remux payload", *enqueued)
 		}
 	})
 
 	t.Run("gate_open_item_unchanged", func(t *testing.T) {
-		enqueued = nil
-		queued, err := retryFailedPack(ctx, st, enqueue, row("it_open"), false)
+		*enqueued = nil
+		queued, err := retryFailedPack(ctx, st, enqueue, row("it_open"), false, false)
 		if !queued || err != nil {
 			t.Fatalf("retry = (%v, %v), want (true, nil) — a capable item retries exactly as today", queued, err)
 		}
-		if len(enqueued) != 1 || enqueued[0] != "it_open" {
-			t.Errorf("enqueued = %v, want exactly it_open", enqueued)
+		if len(*enqueued) != 1 || (*enqueued)[0].id != "it_open" {
+			t.Errorf("enqueued = %v, want exactly it_open", *enqueued)
 		}
 	})
 
 	t.Run("nothing_failed_still_false_nil", func(t *testing.T) {
-		enqueued = nil
-		queued, err := retryFailedPack(ctx, st, enqueue, row("it_none"), false)
+		*enqueued = nil
+		queued, err := retryFailedPack(ctx, st, enqueue, row("it_none"), false, false)
 		if queued || err != nil {
 			t.Fatalf("retry = (%v, %v), want (false, nil) — the nothing_failed answer", queued, err)
 		}
-		if len(enqueued) != 0 {
-			t.Errorf("enqueued = %v, want nothing without a failed run", enqueued)
+		if len(*enqueued) != 0 {
+			t.Errorf("enqueued = %v, want nothing without a failed run", *enqueued)
+		}
+	})
+
+	t.Run("ratchet_retry_enqueues_transcode_without_the_optin_knob", func(t *testing.T) {
+		// A ratchet-triggered retry (the caller
+		// judged the request's caps into transcode=true) proceeds without the
+		// opt-in codec knob — the one packaging path it does not govern —
+		// and carries the transcode payload onto the lane.
+		*enqueued = nil
+		queued, err := retryFailedPack(ctx, st, enqueue, row("it_optin"), false, true)
+		if !queued || err != nil {
+			t.Fatalf("retry = (%v, %v), want (true, nil) — the ratchet rides past the closed opt-in gate", queued, err)
+		}
+		if len(*enqueued) != 1 || (*enqueued)[0].id != "it_optin" || !(*enqueued)[0].transcode {
+			t.Errorf("enqueued = %v, want exactly it_optin with the transcode payload", *enqueued)
+		}
+		// Hard negative: the ratchet path must not poison the ledger either.
+		failures, err := st.ListFailures(ctx)
+		if err != nil {
+			t.Fatalf("ListFailures: %v", err)
+		}
+		if len(failures) != 0 {
+			t.Errorf("ledger rows = %d, want 0", len(failures))
 		}
 	})
 }
@@ -193,8 +239,7 @@ func TestRepackSweepGateRefusal(t *testing.T) {
 		return errors.New("segment missing")
 	}
 
-	enqueued := []string{}
-	enqueue := func(id string) error { enqueued = append(enqueued, id); return nil }
+	enqueue, enqueued := recEnqueue()
 
 	var buf bytes.Buffer
 	prev := slog.Default()
@@ -203,8 +248,8 @@ func TestRepackSweepGateRefusal(t *testing.T) {
 
 	sweepIntegrity(ctx, st, root, validate, enqueue, false, nil)
 
-	if len(enqueued) != 1 || enqueued[0] != "it_openbad" {
-		t.Errorf("enqueued = %v, want exactly it_openbad (the gate-open broken build)", enqueued)
+	if len(*enqueued) != 1 || (*enqueued)[0].id != "it_openbad" || (*enqueued)[0].transcode {
+		t.Errorf("enqueued = %v, want exactly it_openbad (the gate-open broken build) with the remux payload — the sweep never encodes", *enqueued)
 	}
 	// One INFO refusal line, naming the item and the gate token.
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
@@ -252,8 +297,8 @@ func TestPackItemGateRefusal(t *testing.T) {
 
 	packed := false
 	pack := func() error { packed = true; return nil }
-	closure := func(ff map[string]any, optInCodecs bool) error {
-		if err := packGateRefusal(ff, optInCodecs); err != nil {
+	closure := func(ff map[string]any, optInCodecs, transcode, transcodeKnob bool) error {
+		if err := packGateRefusal(ff, optInCodecs, transcode, transcodeKnob); err != nil {
 			return err
 		}
 		return pack()
@@ -261,7 +306,7 @@ func TestPackItemGateRefusal(t *testing.T) {
 
 	t.Run("knob_off_optin_refuses_before_pack", func(t *testing.T) {
 		packed = false
-		err := closure(facts(t, gateFfOptIn), false)
+		err := closure(facts(t, gateFfOptIn), false, false, false)
 		var policyRefusal refusal.PolicyRefusal
 		if !errors.As(err, &policyRefusal) {
 			t.Fatalf("err = %v, want refusal.PolicyRefusal", err)
@@ -276,7 +321,7 @@ func TestPackItemGateRefusal(t *testing.T) {
 
 	t.Run("knob_on_optin_packs", func(t *testing.T) {
 		packed = false
-		if err := closure(facts(t, gateFfOptIn), true); err != nil {
+		if err := closure(facts(t, gateFfOptIn), true, false, false); err != nil {
 			t.Fatalf("err = %v, want nil — the knob enables the opt-in codecs", err)
 		}
 		if !packed {
@@ -286,11 +331,43 @@ func TestPackItemGateRefusal(t *testing.T) {
 
 	t.Run("gate_open_packs_unchanged", func(t *testing.T) {
 		packed = false
-		if err := closure(facts(t, gateFfOpen), false); err != nil {
+		if err := closure(facts(t, gateFfOpen), false, false, false); err != nil {
 			t.Fatalf("err = %v, want nil — a capable item packs exactly as before", err)
 		}
 		if !packed {
 			t.Error("Pack was not called for a gate-open item")
+		}
+	})
+
+	t.Run("transcode_job_rides_the_transcode_knob", func(t *testing.T) {
+		// A transcode-mode job is judged by the
+		// transcode knob alone — the opt-in gate is out of the way, so a
+		// ratchet-triggered job packs even where the remux gate is closed.
+		packed = false
+		if err := closure(facts(t, gateFfOptIn), false, true, true); err != nil {
+			t.Fatalf("err = %v, want nil — the enabled transcode knob governs the transcode job", err)
+		}
+		if !packed {
+			t.Error("Pack was not called for a knob-enabled transcode job")
+		}
+	})
+
+	t.Run("transcode_knob_flip_refuses_before_pack", func(t *testing.T) {
+		// The knob flipped off between enqueue
+		// and build — the transcode job refuses with the policy token, Pack
+		// never runs; the persisted failed state carries the token and no
+		// ledger row (the PolicyRefusal branch is enrich's, tested there).
+		packed = false
+		err := closure(facts(t, gateFfOptIn), false, true, false)
+		var policyRefusal refusal.PolicyRefusal
+		if !errors.As(err, &policyRefusal) {
+			t.Fatalf("err = %v, want refusal.PolicyRefusal", err)
+		}
+		if policyRefusal.Reason != reasonTranscodeOff {
+			t.Errorf("Reason = %q, want %q (the transcode knob's own policy token)", policyRefusal.Reason, reasonTranscodeOff)
+		}
+		if packed {
+			t.Error("Pack was called on a knob-flipped transcode job — the closure must refuse before it")
 		}
 	})
 }
@@ -306,7 +383,10 @@ func TestPackItemGateRefusal(t *testing.T) {
 // stale item (knob-off HEVC) logs ONE "legacy repack skipped" INFO line
 // naming the item and the token, enqueues nothing, keeps playing its
 // existing build, and writes no ledger row. Both lines hold INV4 (item id
-// and refusal token only).
+// and refusal token only). The payload cases: the payload law's bit rides
+// the stale repack — a ratchet-triggered
+// play enqueues the transcode dispatch past the closed opt-in gate, and the
+// ratchet makes an unpackaged opt-in item packable.
 func TestPlayLazyRepack(t *testing.T) {
 	st, ctx := gateSeedStore(t, map[string]map[string]any{
 		"it_legacy":       gateStreamsDoc(gateFfOpen, "complete", "n1"),
@@ -314,6 +394,7 @@ func TestPlayLazyRepack(t *testing.T) {
 		"it_stale_closed": gateStreamsDoc(gateFfOptIn, "complete", "n1"),
 		"it_v1_bool":      gateStreamsDoc(gateFfOpen, "complete", "n1"),
 		"it_future":       gateStreamsDoc(gateFfOpen, "complete", "n1"),
+		"it_none_closed":  gateStreamsDoc(gateFfOptIn, "none", ""),
 	})
 	// it_current carries the version the success persist writes (the enrich
 	// streams lane); it_v1_bool carries the LEGACY boolean-true write (v1 —
@@ -337,8 +418,7 @@ func TestPlayLazyRepack(t *testing.T) {
 	setMaster("it_v1_bool", true)
 	setMaster("it_future", pack.MasterRuleVersion+1)
 
-	enqueued := []string{}
-	enqueue := func(id string) error { enqueued = append(enqueued, id); return nil }
+	enqueue, enqueued := recEnqueue()
 
 	var buf bytes.Buffer
 	prev := slog.Default()
@@ -347,13 +427,13 @@ func TestPlayLazyRepack(t *testing.T) {
 
 	t.Run("stale_build_enqueues_once_202_shape", func(t *testing.T) {
 		buf.Reset()
-		enqueued = nil
-		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_legacy"), false)
+		*enqueued = nil
+		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_legacy"), false, false)
 		if !queued || err != nil {
 			t.Fatalf("packOnPlay = (%v, %v), want (true, nil) — the 202 shape", queued, err)
 		}
-		if len(enqueued) != 1 || enqueued[0] != "it_legacy" {
-			t.Errorf("enqueued = %v, want exactly it_legacy, once", enqueued)
+		if len(*enqueued) != 1 || (*enqueued)[0].id != "it_legacy" || (*enqueued)[0].transcode {
+			t.Errorf("enqueued = %v, want exactly it_legacy, once, with the remux payload", *enqueued)
 		}
 		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
 		queuedLines := 0
@@ -372,13 +452,13 @@ func TestPlayLazyRepack(t *testing.T) {
 
 	t.Run("current_build_never_reenqueues", func(t *testing.T) {
 		buf.Reset()
-		enqueued = nil
-		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_current"), false)
+		*enqueued = nil
+		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_current"), false, false)
 		if queued || err != nil {
 			t.Fatalf("packOnPlay = (%v, %v), want (false, nil) — a build at the current version is not stale", queued, err)
 		}
-		if len(enqueued) != 0 {
-			t.Errorf("enqueued = %v, want nothing for a current build", enqueued)
+		if len(*enqueued) != 0 {
+			t.Errorf("enqueued = %v, want nothing for a current build", *enqueued)
 		}
 		if strings.Contains(buf.String(), "legacy repack") {
 			t.Errorf("log = %q, want no legacy-repack line for a current build", buf.String())
@@ -387,25 +467,25 @@ func TestPlayLazyRepack(t *testing.T) {
 
 	t.Run("v1_boolean_seed_is_stale", func(t *testing.T) {
 		buf.Reset()
-		enqueued = nil
-		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_v1_bool"), false)
+		*enqueued = nil
+		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_v1_bool"), false, false)
 		if !queued || err != nil {
 			t.Fatalf("packOnPlay = (%v, %v), want (true, nil) — boolean true reads v1, stale under the current constant", queued, err)
 		}
-		if len(enqueued) != 1 || enqueued[0] != "it_v1_bool" {
-			t.Errorf("enqueued = %v, want exactly it_v1_bool, once", enqueued)
+		if len(*enqueued) != 1 || (*enqueued)[0].id != "it_v1_bool" {
+			t.Errorf("enqueued = %v, want exactly it_v1_bool, once", *enqueued)
 		}
 	})
 
 	t.Run("future_version_seed_stays_put", func(t *testing.T) {
 		buf.Reset()
-		enqueued = nil
-		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_future"), false)
+		*enqueued = nil
+		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_future"), false, false)
 		if queued || err != nil {
 			t.Fatalf("packOnPlay = (%v, %v), want (false, nil) — version ≥ current never enqueues (a future rule must not re-heal)", queued, err)
 		}
-		if len(enqueued) != 0 {
-			t.Errorf("enqueued = %v, want nothing for a future-version build", enqueued)
+		if len(*enqueued) != 0 {
+			t.Errorf("enqueued = %v, want nothing for a future-version build", *enqueued)
 		}
 		if strings.Contains(buf.String(), "legacy repack") {
 			t.Errorf("log = %q, want no legacy-repack line for a future build", buf.String())
@@ -414,13 +494,13 @@ func TestPlayLazyRepack(t *testing.T) {
 
 	t.Run("gate_closed_keeps_playing", func(t *testing.T) {
 		buf.Reset()
-		enqueued = nil
-		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_stale_closed"), false)
+		*enqueued = nil
+		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_stale_closed"), false, false)
 		if queued || err != nil {
 			t.Fatalf("packOnPlay = (%v, %v), want (false, nil) — the old build keeps serving", queued, err)
 		}
-		if len(enqueued) != 0 {
-			t.Errorf("enqueued = %v, want nothing on a closed gate", enqueued)
+		if len(*enqueued) != 0 {
+			t.Errorf("enqueued = %v, want nothing on a closed gate", *enqueued)
 		}
 		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
 		skips := 0
@@ -448,6 +528,54 @@ func TestPlayLazyRepack(t *testing.T) {
 			t.Errorf("ledger rows = %d, want 0 — the skip must never write one", len(failures))
 		}
 	})
+
+	t.Run("ratchet_stale_repack_enqueues_transcode_past_the_gate", func(t *testing.T) {
+		// The payload law's bit rides the stale
+		// repack — the gate-closed stale item the shipped posture skips
+		// enqueues the transcode dispatch when the triggering request's law
+		// fired, still exactly once.
+		buf.Reset()
+		*enqueued = nil
+		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_stale_closed"), false, true)
+		if !queued || err != nil {
+			t.Fatalf("packOnPlay = (%v, %v), want (true, nil) — the ratchet rides past the closed opt-in gate", queued, err)
+		}
+		if len(*enqueued) != 1 || (*enqueued)[0].id != "it_stale_closed" || !(*enqueued)[0].transcode {
+			t.Errorf("enqueued = %v, want exactly it_stale_closed with the transcode payload", *enqueued)
+		}
+		if skips := strings.Count(buf.String(), "legacy repack skipped"); skips != 0 {
+			t.Errorf("skip lines = %d, want none on the ratchet path (buf = %s)", skips, buf.String())
+		}
+		if queuedLines := strings.Count(buf.String(), "legacy repack queued"); queuedLines != 1 {
+			t.Errorf("queued lines = %d, want exactly 1 (buf = %s)", queuedLines, buf.String())
+		}
+	})
+
+	t.Run("ratchet_makes_a_gate_closed_item_packable", func(t *testing.T) {
+		// The ratchet is the one packaging path
+		// the opt-in gate does not govern — an unpackaged opt-in item is not
+		// packable to the shipped posture (OnPlay fronts nothing) but the
+		// payload law's bit fronts it with the transcode payload.
+		buf.Reset()
+		*enqueued = nil
+		queued, err := packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_none_closed"), false, true)
+		if !queued || err != nil {
+			t.Fatalf("packOnPlay = (%v, %v), want (true, nil) — the ratchet arm makes the item packable", queued, err)
+		}
+		if len(*enqueued) != 1 || (*enqueued)[0].id != "it_none_closed" || !(*enqueued)[0].transcode {
+			t.Errorf("enqueued = %v, want exactly it_none_closed with the transcode payload", *enqueued)
+		}
+		// The shipped posture for the very same item stays put: payload=false
+		// keeps the opt-in knob's locked default honest.
+		*enqueued = nil
+		queued, err = packOnPlay(ctx, st, enqueue, mustRow(t, st, ctx, "it_none_closed"), false, false)
+		if queued || err != nil {
+			t.Fatalf("packOnPlay = (%v, %v), want (false, nil) — without the law the knob-off item stays unpackaged", queued, err)
+		}
+		if len(*enqueued) != 0 {
+			t.Errorf("enqueued = %v, want nothing on the shipped posture", *enqueued)
+		}
+	})
 }
 
 // TestDescriptorLazyRepack is the acceptance test for the descriptor-path
@@ -463,7 +591,13 @@ func TestPlayLazyRepack(t *testing.T) {
 // lease-absorbed, never re-enqueued per request; a current (version-carrying)
 // build never enqueues; a gate-closed stale item logs ONE "legacy repack
 // skipped" INFO line naming the item and the token and answers without
-// enqueueing. The play verb's own path is unchanged (TestPlayLazyRepack).
+// enqueueing. The payload cases: a
+// COMPLETE remux build whose codecs name hevc, requested by a hevc-lacking
+// declared client under the enabled transcode knob, ratchets exactly ONE
+// transcode repack through the same seam — lease-absorbed, the old build
+// still answered; caps-absent, knob-off, hevc-declaring, and non-complete
+// requests never ratchet. The play verb's own path is unchanged
+// (TestPlayLazyRepack).
 // Both lines hold INV4: no media token and no play URL ever ride a captured
 // line.
 func TestDescriptorLazyRepack(t *testing.T) {
@@ -471,20 +605,38 @@ func TestDescriptorLazyRepack(t *testing.T) {
 		"it_legacy":       gateStreamsDoc(gateFfOpen, "complete", "n1"),
 		"it_current":      gateStreamsDoc(gateFfOpen, "complete", "n1"),
 		"it_stale_closed": gateStreamsDoc(gateFfOptIn, "complete", "n1"),
+		"it_ratchet":      gateStreamsDoc(gateFfHevcMain, "complete", ""),
+		"it_ratchet_part": gateStreamsDoc(gateFfHevcMain, "partial", ""),
 	})
 	// The current build carries the version the success persist writes
 	// (internal/enrich streams lane); the legacy docs stay version-free.
-	r := mustRow(t, st, ctx, "it_current")
-	doc := decodeItemDoc(r.Document)
-	doc["streams"].(map[string]any)["master"] = pack.MasterRuleVersion
-	b, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
+	// The ratchet fixtures carry the codec record the lane persists at
+	// publish (recorded wins) and, for the complete one, the playlist that
+	// keeps the hls answer alive beside it.
+	setStreams := func(id string, fn func(map[string]any)) {
+		t.Helper()
+		r := mustRow(t, st, ctx, id)
+		doc := decodeItemDoc(r.Document)
+		fn(doc["streams"].(map[string]any))
+		b, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", id, err)
+		}
+		r.Document = b
+		if err := st.PutItem(ctx, r); err != nil {
+			t.Fatalf("PutItem %s: %v", id, err)
+		}
 	}
-	r.Document = b
-	if err := st.PutItem(ctx, r); err != nil {
-		t.Fatalf("PutItem it_current: %v", err)
-	}
+	setStreams("it_current", func(s map[string]any) { s["master"] = pack.MasterRuleVersion })
+	setStreams("it_ratchet", func(s map[string]any) {
+		s["playlist"] = "/media/it_ratchet/n1/index.m3u8"
+		s["codecs"] = []any{"hvc1.1.6.L93.B0", "mp4a.40.2"}
+		s["master"] = pack.MasterRuleVersion
+	})
+	setStreams("it_ratchet_part", func(s map[string]any) {
+		s["playlist"] = "/media/it_ratchet_part/n1/index.m3u8"
+		s["codecs"] = []any{"hvc1.1.6.L93.B0", "mp4a.40.2"}
+	})
 
 	mediaSvc := &stream.Service{Root: t.TempDir(), Secret: []byte("descriptor-repack-test-secret")}
 
@@ -493,14 +645,14 @@ func TestDescriptorLazyRepack(t *testing.T) {
 	// and the lane's per-item lease absorbs
 	// the repeats — a held item's re-enqueue is dropped here exactly as the
 	// lease drops a task whose item's run is pending or running.
-	var enqueued []string
+	var enqueued []enqueueObs
 	held := map[string]bool{}
-	enqueue := func(id string) error {
+	enqueue := func(id string, transcode bool) error {
 		if held[id] {
 			return nil // the lease: the pending/running repack owns the item
 		}
 		held[id] = true
-		enqueued = append(enqueued, id)
+		enqueued = append(enqueued, enqueueObs{id: id, transcode: transcode})
 		return nil
 	}
 
@@ -510,9 +662,9 @@ func TestDescriptorLazyRepack(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	// describe drives the real api.Deps.Playback closure body once.
-	describe := func(t *testing.T, id string, optIn bool) api.Playback {
+	describe := func(t *testing.T, id string, optIn, knob bool, caps []string) api.Playback {
 		t.Helper()
-		pb, err := playbackDescriptor(ctx, st, mediaSvc, enqueue, optIn, id)
+		pb, err := playbackDescriptor(ctx, st, mediaSvc, enqueue, optIn, knob, id, caps)
 		if err != nil {
 			t.Fatalf("playbackDescriptor(%s): %v", id, err)
 		}
@@ -533,9 +685,9 @@ func TestDescriptorLazyRepack(t *testing.T) {
 		buf.Reset()
 		enqueued = nil
 		held = map[string]bool{}
-		pb := describe(t, "it_legacy", false)
-		if len(enqueued) != 1 || enqueued[0] != "it_legacy" {
-			t.Errorf("enqueued = %v, want exactly it_legacy, once", enqueued)
+		pb := describe(t, "it_legacy", false, false, nil)
+		if len(enqueued) != 1 || enqueued[0].id != "it_legacy" || enqueued[0].transcode {
+			t.Errorf("enqueued = %v, want exactly it_legacy, once, remux payload", enqueued)
 		}
 		if queued := countLines("legacy repack queued"); queued != 1 {
 			t.Errorf("queued lines = %d, want exactly 1 (buf = %s)", queued, buf.String())
@@ -547,7 +699,7 @@ func TestDescriptorLazyRepack(t *testing.T) {
 		}
 		// A repeated GET while the repack runs is lease-absorbed: still
 		// exactly one enqueue, and the answer again.
-		pb2 := describe(t, "it_legacy", false)
+		pb2 := describe(t, "it_legacy", false, false, nil)
 		if len(enqueued) != 1 {
 			t.Errorf("enqueued = %v after a repeat GET, want the lease to absorb it", enqueued)
 		}
@@ -566,7 +718,7 @@ func TestDescriptorLazyRepack(t *testing.T) {
 	t.Run("current_build_never_enqueues", func(t *testing.T) {
 		buf.Reset()
 		enqueued = nil
-		pb := describe(t, "it_current", false)
+		pb := describe(t, "it_current", false, false, nil)
 		if len(enqueued) != 0 {
 			t.Errorf("enqueued = %v, want nothing for a current-version build", enqueued)
 		}
@@ -581,7 +733,7 @@ func TestDescriptorLazyRepack(t *testing.T) {
 	t.Run("gate_closed_answers_without_enqueue", func(t *testing.T) {
 		buf.Reset()
 		enqueued = nil
-		pb := describe(t, "it_stale_closed", false) // the opt-in knob is off
+		pb := describe(t, "it_stale_closed", false, false, nil) // the opt-in knob is off
 		if len(enqueued) != 0 {
 			t.Errorf("enqueued = %v, want nothing on a closed gate", enqueued)
 		}
@@ -609,6 +761,87 @@ func TestDescriptorLazyRepack(t *testing.T) {
 		}
 		if len(failures) != 0 {
 			t.Errorf("ledger rows = %d, want 0 — the skip must never write one", len(failures))
+		}
+	})
+
+	t.Run("complete_hevc_build_ratchets_one_transcode_repack", func(t *testing.T) {
+		// A COMPLETE remux build whose codecs
+		// name hevc to a hevc-lacking declared client under the enabled
+		// transcode knob enqueues exactly one transcode repack through the
+		// forced seam — the opt-in knob is off here, proving the ratchet arm
+		// does not read it — while the GET still answers the old build, and
+		// a repeated GET while the repack runs is lease-absorbed.
+		buf.Reset()
+		enqueued = nil
+		held = map[string]bool{}
+		pb := describe(t, "it_ratchet", false, true, []string{"mp4"})
+		if len(enqueued) != 1 || enqueued[0].id != "it_ratchet" || !enqueued[0].transcode {
+			t.Fatalf("enqueued = %v, want exactly it_ratchet with the transcode payload", enqueued)
+		}
+		if queued := countLines("transcode ratchet queued"); queued != 1 {
+			t.Errorf("ratchet lines = %d, want exactly 1 (buf = %s)", queued, buf.String())
+		}
+		if pb.PlayURL == "" {
+			t.Error("play_url = empty, want the old build to still answer behind the ratchet")
+		}
+		pb2 := describe(t, "it_ratchet", false, true, []string{"mp4"})
+		if len(enqueued) != 1 {
+			t.Errorf("enqueued = %v after a repeat GET, want the lease to absorb it", enqueued)
+		}
+		if pb2.PlayURL == "" {
+			t.Error("repeat GET play_url = empty, want the old build again")
+		}
+		// INV4: the ratchet line carries the item only.
+		if strings.Contains(buf.String(), pb.Token) || strings.Contains(buf.String(), pb.PlayURL) {
+			t.Errorf("log = %q carries credential-shaped material", buf.String())
+		}
+	})
+
+	t.Run("caps_absent_never_ratchets", func(t *testing.T) {
+		buf.Reset()
+		enqueued = nil
+		describe(t, "it_ratchet", false, true, nil)
+		if len(enqueued) != 0 {
+			t.Errorf("enqueued = %v, want nothing — caps-absent requests always remux", enqueued)
+		}
+		if strings.Contains(buf.String(), "transcode ratchet") {
+			t.Errorf("log = %q, want no ratchet line without a declaration", buf.String())
+		}
+	})
+
+	t.Run("knob_off_never_ratchets", func(t *testing.T) {
+		buf.Reset()
+		enqueued = nil
+		describe(t, "it_ratchet", false, false, []string{"mp4"})
+		if len(enqueued) != 0 {
+			t.Errorf("enqueued = %v, want nothing — the disabled knob is the shipped behavior", enqueued)
+		}
+		if strings.Contains(buf.String(), "transcode ratchet") {
+			t.Errorf("log = %q, want no ratchet line with the knob off", buf.String())
+		}
+	})
+
+	t.Run("hevc_declaring_client_never_ratchets", func(t *testing.T) {
+		buf.Reset()
+		enqueued = nil
+		describe(t, "it_ratchet", false, true, []string{"mp4", "hevc"})
+		if len(enqueued) != 0 {
+			t.Errorf("enqueued = %v, want nothing — a hevc-capable client takes the direct upgrade", enqueued)
+		}
+		if strings.Contains(buf.String(), "transcode ratchet") {
+			t.Errorf("log = %q, want no ratchet line for a hevc-capable client", buf.String())
+		}
+	})
+
+	t.Run("partial_build_never_ratchets", func(t *testing.T) {
+		buf.Reset()
+		enqueued = nil
+		describe(t, "it_ratchet_part", false, true, []string{"mp4"})
+		if len(enqueued) != 0 {
+			t.Errorf("enqueued = %v, want nothing — the ratchet arm judges COMPLETE builds only", enqueued)
+		}
+		if strings.Contains(buf.String(), "transcode ratchet") {
+			t.Errorf("log = %q, want no ratchet line for a partial build", buf.String())
 		}
 	})
 }

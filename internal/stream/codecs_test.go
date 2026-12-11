@@ -160,7 +160,7 @@ func TestPackCodecs(t *testing.T) {
 		fixture := makeH264Fixture(t, dir, 12*time.Second)
 		s := newTestService(t, filepath.Join(dir, "streams"), 5*time.Second) // head 5s + tail 7s: both phases run
 
-		build, err := s.Pack(ctx, "it_cd", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil)
+		build, err := s.Pack(ctx, "it_cd", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}
@@ -193,7 +193,7 @@ func TestPackCodecs(t *testing.T) {
 		dub2 := makeSidecarFixture(t, dir, "dub2.flac", 12*time.Second)
 		s := newTestService(t, filepath.Join(dir, "streams"), 600*time.Second) // whole file is the head chunk: the head-only publish path
 
-		build, err := s.Pack(ctx, "it_rend", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, []string{dub1, dub2})
+		build, err := s.Pack(ctx, "it_rend", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, []string{dub1, dub2}, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}
@@ -229,7 +229,7 @@ func TestPackCodecs(t *testing.T) {
 		fixture := makeFixture(t, dir, 12*time.Second) // mpeg4 video: outside the table
 		s := newTestService(t, filepath.Join(dir, "streams"), 600*time.Second)
 
-		build, err := s.Pack(ctx, "it_dg", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil)
+		build, err := s.Pack(ctx, "it_dg", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}

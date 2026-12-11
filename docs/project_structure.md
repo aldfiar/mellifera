@@ -1,6 +1,10 @@
 # Project Structure
 
+<<<<<<< HEAD
+<!-- wf:regen:stamp emitter=3 map_fp=composite:eacd1fa101167335caa9ca2a76c324a46178221e81f6fd7ff33603a50e3d42d5 -->
+=======
 <!-- wf:regen:stamp emitter=3 map_fp=composite:a4588faf30b41a96b38ce2bc1dcb37a62027d5aee5efa2d7238969bbde0495e7 -->
+>>>>>>> feature/fix-hourly-repack-churn
 
 <!-- wf:regen:annotations -->
 # Mellifera — Project Structure
@@ -1380,14 +1384,14 @@ mellifera/
 ├── .playwright-cli/     # 2 files
 │   ├── console-2026-11-04T17-16-40-915Z.log
 │   └── page-2026-11-04T17-16-41-011Z.yml
-├── android/             # 119 files
+├── android/             # 122 files
 │   ├── apk/                 # 1 files
 │   │   └── .gitkeep
 │   ├── gradle/              # 2 files
 │   │   └── wrapper/  # 2 files
 │   │       ├── gradle-wrapper.jar
 │   │       └── gradle-wrapper.properties
-│   ├── src/                 # 110 files
+│   ├── src/                 # 113 files
 │   │   ├── main/  # 54 files
 │   │   │   ├── java/                # 51 files
 │   │   │   │   └── tv/  # 51 files
@@ -1459,13 +1463,13 @@ mellifera/
 │   │   │   │       ├── colors.xml
 │   │   │   │       └── themes.xml
 │   │   │   └── AndroidManifest.xml
-│   │   └── test/  # 56 files
-│   │       └── java/  # 56 files
+│   │   └── test/  # 59 files
+│   │       └── java/  # 59 files
 │   │           ├── android/  # 1 files
 │   │           │   └── os/  # 1 files
 │   │           │       └── Trace.kt
-│   │           └── tv/       # 55 files
-│   │               └── mellifera/  # 55 files
+│   │           └── tv/       # 58 files
+│   │               └── mellifera/  # 58 files
 │   │                   ├── browse/          # 16 files
 │   │                   │   ├── fixtures/                # 1 files
 │   │                   │   │   └── Fixtures.kt
@@ -1484,8 +1488,10 @@ mellifera/
 │   │                   │   ├── RefreshTest.kt
 │   │                   │   ├── SeriesGridTest.kt
 │   │                   │   └── SeriesHeroTest.kt
-│   │                   ├── diag/            # 5 files
+│   │                   ├── diag/            # 7 files
 │   │                   │   ├── CapabilitySnapshotTest.kt
+│   │                   │   ├── CapabilityTokensTest.kt
+│   │                   │   ├── DecoderRowsTest.kt
 │   │                   │   ├── DiagnosticsFormatTest.kt
 │   │                   │   ├── SenderTest.kt
 │   │                   │   ├── TelemetryGateTest.kt
@@ -1522,7 +1528,8 @@ mellifera/
 │   │                   │   ├── PlayerOrchestrationTest.kt
 │   │                   │   ├── SkipSectionsTest.kt
 │   │                   │   └── VoiceoverSelectionTest.kt
-│   │                   ├── state/           # 2 files
+│   │                   ├── state/           # 3 files
+│   │                   │   ├── DirectLaneTest.kt
 │   │                   │   ├── PlaybackReduceTest.kt
 │   │                   │   └── RenditionPlanTest.kt
 │   │                   ├── ui/              # 5 files
@@ -1539,8 +1546,8 @@ mellifera/
 │   ├── gradlew
 │   ├── gradlew.bat
 │   └── settings.gradle.kts
-├── cmd/                 # 39 files
-│   └── mellifera/  # 39 files
+├── cmd/                 # 40 files
+│   └── mellifera/  # 40 files
 │       ├── browse_wiring.go
 │       ├── browse_wiring_test.go
 │       ├── chain_mute_test.go
@@ -1556,6 +1563,7 @@ mellifera/
 │       ├── main_test.go
 │       ├── optional_load_test.go
 │       ├── pack_gate_log_test.go
+│       ├── payload_law_test.go
 │       ├── playback.go
 │       ├── playback_churn_repro_test.go
 │       ├── playback_gate_test.go
@@ -1593,7 +1601,11 @@ mellifera/
 │   ├── prior-art.md
 │   ├── project_structure.md
 │   └── ui-roadmap.md
+<<<<<<< HEAD
+├── internal/            # 363 files
+=======
 ├── internal/            # 360 files
+>>>>>>> feature/fix-hourly-repack-churn
 │   ├── access/        # 5 files
 │   │   ├── context.go
 │   │   ├── context_test.go
@@ -1776,7 +1788,11 @@ mellifera/
 │   │   ├── state_test.go
 │   │   ├── user.go
 │   │   └── users_test.go
+<<<<<<< HEAD
+│   ├── itest/         # 58 files
+=======
 │   ├── itest/         # 59 files
+>>>>>>> feature/fix-hourly-repack-churn
 │   │   ├── externalstubbin/                        # 3 files
 │   │   │   ├── main.go
 │   │   │   ├── pluginsvc.go
@@ -1786,8 +1802,12 @@ mellifera/
 │   │   │       └── main.go
 │   │   ├── accounts_ac_matrix_test.go
 │   │   ├── accounts_joint_test.go
+<<<<<<< HEAD
+│   │   ├── capability_ratchet_joint_test.go
+=======
 │   │   ├── adult_gate_ac_matrix_test.go
 │   │   ├── dynamic_filters_joint_test.go
+>>>>>>> feature/fix-hourly-repack-churn
 │   │   ├── element_hermetic_e2e_test.go
 │   │   ├── element_parsers_test.go
 │   │   ├── eviction_joint_test.go
@@ -1936,10 +1956,13 @@ mellifera/
 │   │   ├── viewer.go
 │   │   ├── viewer_reads_test.go
 │   │   └── viewer_test.go
-│   ├── stream/        # 28 files
+│   ├── stream/        # 32 files
 │   │   ├── testdata/                       # 1 files
 │   │   │   └── golden/  # 1 files
 │   │   │       └── sections_chapters.json
+│   │   ├── caps.go
+│   │   ├── caps_floor_test.go
+│   │   ├── caps_test.go
 │   │   ├── classification.go
 │   │   ├── classification_test.go
 │   │   ├── codecs.go
@@ -1958,6 +1981,7 @@ mellifera/
 │   │   ├── pack_multi_audio_test.go
 │   │   ├── pack_repro_tail_window_test.go
 │   │   ├── pack_test.go
+│   │   ├── pack_transcode_test.go
 │   │   ├── packgate_test.go
 │   │   ├── playlist.go
 │   │   ├── playlist_test.go
@@ -1980,8 +2004,13 @@ mellifera/
 │       │   └── openapi.yaml
 │       ├── dist/               # 3 files
 │       │   ├── assets/     # 2 files
+<<<<<<< HEAD
+│       │   │   ├── index-CW4FCRND.js
+│       │   │   └── index-NNOIqz9c.css
+=======
 │       │   │   ├── index-BG5tHpS1.js
 │       │   │   └── index-CoiO5pv9.css
+>>>>>>> feature/fix-hourly-repack-churn
 │       │   └── index.html
 │       ├── apk.go
 │       ├── apk_test.go
@@ -2111,8 +2140,8 @@ mellifera/
 │   ├── deploy.sh
 │   ├── dev.sh
 │   └── tv_layout_probe.py
-├── web/                 # 138 files
-│   ├── src/                # 126 files
+├── web/                 # 140 files
+│   ├── src/                # 128 files
 │   │   ├── components/  # 62 files
 │   │   │   ├── admin/                   # 2 files
 │   │   │   │   ├── BindingOptionsEditor.test.tsx
@@ -2182,7 +2211,7 @@ mellifera/
 │   │   │   ├── WatchedStates.test.tsx
 │   │   │   ├── WatchedStates.tsx
 │   │   │   └── states.tsx
-│   │   ├── lib/         # 34 files
+│   │   ├── lib/         # 36 files
 │   │   │   ├── api.test.ts
 │   │   │   ├── api.ts
 │   │   │   ├── artwork.test.ts
@@ -2199,6 +2228,8 @@ mellifera/
 │   │   │   ├── nextup.test.ts
 │   │   │   ├── nextup.ts
 │   │   │   ├── overlayContract.test.ts
+│   │   │   ├── playerCaps.test.ts
+│   │   │   ├── playerCaps.ts
 │   │   │   ├── playerShortcuts.test.ts
 │   │   │   ├── playerShortcuts.ts
 │   │   │   ├── queries.test.tsx
@@ -2296,7 +2327,11 @@ mellifera/
 
 ## Generated artifacts
 
+<<<<<<< HEAD
+- `.tmp/.source_map.json` — source map (files=736; auto-built on miss/stale by `wf index` consumers)
+=======
 - `.tmp/.source_map.json` — source map (files=728; auto-built on miss/stale by `wf index` consumers)
+>>>>>>> feature/fix-hourly-repack-churn
 - `.tmp/.project_context.json` — ABSENT (placeholder; context-derived fields unset — run /analyze)
 
 ## File Counts
@@ -2317,11 +2352,11 @@ mellifera/
 | .github/ | 1 |
 | .github/workflows/ | 1 |
 | .playwright-cli/ | 2 |
-| android/ | 119 |
+| android/ | 122 |
 | android/apk/ | 1 |
 | android/gradle/ | 2 |
 | android/gradle/wrapper/ | 2 |
-| android/src/ | 110 |
+| android/src/ | 113 |
 | android/src/main/ | 54 |
 | android/src/main/java/ | 51 |
 | android/src/main/java/tv/ | 51 |
@@ -2339,15 +2374,15 @@ mellifera/
 | android/src/main/java/tv/mellifera/ui/ | 8 |
 | android/src/main/res/ | 2 |
 | android/src/main/res/values/ | 2 |
-| android/src/test/ | 56 |
-| android/src/test/java/ | 56 |
+| android/src/test/ | 59 |
+| android/src/test/java/ | 59 |
 | android/src/test/java/android/ | 1 |
 | android/src/test/java/android/os/ | 1 |
-| android/src/test/java/tv/ | 55 |
-| android/src/test/java/tv/mellifera/ | 55 |
+| android/src/test/java/tv/ | 58 |
+| android/src/test/java/tv/mellifera/ | 58 |
 | android/src/test/java/tv/mellifera/browse/ | 16 |
 | android/src/test/java/tv/mellifera/browse/fixtures/ | 1 |
-| android/src/test/java/tv/mellifera/diag/ | 5 |
+| android/src/test/java/tv/mellifera/diag/ | 7 |
 | android/src/test/java/tv/mellifera/dpad/ | 2 |
 | android/src/test/java/tv/mellifera/home/ | 2 |
 | android/src/test/java/tv/mellifera/joint/ | 6 |
@@ -2355,12 +2390,16 @@ mellifera/
 | android/src/test/java/tv/mellifera/net/ | 2 |
 | android/src/test/java/tv/mellifera/pairing/ | 4 |
 | android/src/test/java/tv/mellifera/playback/ | 8 |
-| android/src/test/java/tv/mellifera/state/ | 2 |
+| android/src/test/java/tv/mellifera/state/ | 3 |
 | android/src/test/java/tv/mellifera/ui/ | 5 |
-| cmd/ | 39 |
-| cmd/mellifera/ | 39 |
+| cmd/ | 40 |
+| cmd/mellifera/ | 40 |
 | docs/ | 12 |
+<<<<<<< HEAD
+| internal/ | 363 |
+=======
 | internal/ | 360 |
+>>>>>>> feature/fix-hourly-repack-churn
 | internal/access/ | 5 |
 | internal/api/ | 91 |
 | internal/api/testdata/ | 3 |
@@ -2371,7 +2410,11 @@ mellifera/
 | internal/browse/ | 7 |
 | internal/enrich/ | 43 |
 | internal/identity/ | 13 |
+<<<<<<< HEAD
+| internal/itest/ | 58 |
+=======
 | internal/itest/ | 59 |
+>>>>>>> feature/fix-hourly-repack-churn
 | internal/itest/externalstubbin/ | 3 |
 | internal/itest/testdata/ | 1 |
 | internal/itest/testdata/element-parser/ | 1 |
@@ -2389,7 +2432,7 @@ mellifera/
 | internal/scan/ | 12 |
 | internal/sourcestate/ | 1 |
 | internal/store/ | 36 |
-| internal/stream/ | 28 |
+| internal/stream/ | 32 |
 | internal/stream/testdata/ | 1 |
 | internal/stream/testdata/golden/ | 1 |
 | internal/watch/ | 6 |
@@ -2419,9 +2462,15 @@ mellifera/
 | proto/mellifera/plugin/v1/ | 3 |
 | proto/mellifera/scanner/ | 3 |
 | proto/mellifera/scanner/v1/ | 3 |
+<<<<<<< HEAD
+| scripts/ | 2 |
+| web/ | 140 |
+| web/src/ | 128 |
+=======
 | scripts/ | 3 |
 | web/ | 138 |
 | web/src/ | 126 |
+>>>>>>> feature/fix-hourly-repack-churn
 | web/src/components/ | 62 |
 | web/src/components/admin/ | 2 |
 | web/src/components/manage/ | 5 |
@@ -2429,7 +2478,7 @@ mellifera/
 | web/src/components/playback/ | 11 |
 | web/src/components/ui/ | 8 |
 | web/src/components/watch/ | 2 |
-| web/src/lib/ | 34 |
+| web/src/lib/ | 36 |
 | web/src/pages/ | 26 |
 | web/src/pages/admin/ | 16 |
 | web/src/pages/admin/accounts/ | 3 |

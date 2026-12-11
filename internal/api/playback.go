@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -89,6 +90,23 @@ type playResponse struct {
 	Queued bool `json:"queued"`
 }
 
+// splitCaps splits the additive caps query parameter on commas — both
+// playback verbs share it. Tokens pass through RAW and UNVALIDATED (INV1:
+// the api layer stays stream-ignorant — stream.ParseCaps owns the closed
+// vocabulary at the domain closure); an absent parameter is nil, the
+// caps-absent legacy answer.
+func splitCaps(r *http.Request) []string {
+	raw := r.URL.Query()["caps"]
+	if len(raw) == 0 {
+		return nil
+	}
+	var caps []string
+	for _, v := range raw {
+		caps = append(caps, strings.Split(v, ",")...)
+	}
+	return caps
+}
+
 // itemPlayback: parse {id} → Deps.Playback (ONE domain call) → set the
 // cookie-primary media token → write playbackResponse. Read-only by contract:
 // it never enqueues, never persists, never mutates packaging state. Nil
@@ -105,6 +123,7 @@ type playResponse struct {
 // @ID           item-playback
 // @Router       /items/{id}/playback [get]
 // @Param        id path string true "item id"
+// @Param        caps query string false "comma-separated client capability tokens (raw; judged domain-side)"
 // @Success      200 {object} playbackResponse
 // @Failure      404 {object} errorBody
 // @Failure      503 {object} errorBody
@@ -119,7 +138,7 @@ func (a *app) itemPlayback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "item "+chi.URLParam(r, "id")+" not found", false)
 		return
 	}
-	pb, err := a.deps.Playback(ctx, chi.URLParam(r, "id"))
+	pb, err := a.deps.Playback(ctx, chi.URLParam(r, "id"), splitCaps(r))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "not_found", "item "+chi.URLParam(r, "id")+" not found", false)
@@ -177,6 +196,7 @@ func wireArray[T any](s []T) []T {
 // @ID           item-play
 // @Router       /items/{id}/play [post]
 // @Param        id path string true "item id"
+// @Param        caps query string false "comma-separated client capability tokens (raw; judged domain-side)"
 // @Param        request body playRequest true "play options"
 // @Success      200 {object} playResponse
 // @Success      202 {object} playResponse
@@ -204,7 +224,7 @@ func (a *app) itemPlay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "item "+chi.URLParam(r, "id")+" not found", false)
 		return
 	}
-	queued, err := a.deps.Play(ctx, chi.URLParam(r, "id"), retry, req.FromSeconds)
+	queued, err := a.deps.Play(ctx, chi.URLParam(r, "id"), splitCaps(r), retry, req.FromSeconds)
 	if err != nil {
 		var gateRefusal refusal.PlayRefusal
 		if errors.As(err, &gateRefusal) {

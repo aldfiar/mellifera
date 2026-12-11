@@ -93,9 +93,14 @@ interface MelliferaApi {
     suspend fun episodes(@Path("id") seriesId: String): ItemsResponse
 
     /** GET /items/{id}/playback (itemPlayback) — the descriptor; the media
-     * token rides the answer's Set-Cookie, never the body (INV4). */
+     * token rides the answer's Set-Cookie, never the body (INV4). caps is
+     * the client's decoder declaration (CapabilitySnapshot's capsTokens):
+     * absent or empty = the server's legacy, caps-absent answer. */
     @GET("api/v1/items/{id}/playback")
-    suspend fun playback(@Path("id") itemId: String): PlaybackDescriptor
+    suspend fun playback(
+        @Path("id") itemId: String,
+        @Query("caps") caps: String? = null,
+    ): PlaybackDescriptor
 
     /** GET /items/{id} (getItem) — the played item's detail row; the player's
      * info blocks read its metadata projection (D7 — no TV-specific wire). */
@@ -103,9 +108,15 @@ interface MelliferaApi {
     suspend fun item(@Path("id") itemId: String): ItemResponse
 
     /** POST /items/{id}/play (itemPlay) — retry=true re-enqueues a failed
-     * packaging run; 200 plain ack (queued=false), 202 when one happened. */
+     * packaging run; 200 plain ack (queued=false), 202 when one happened.
+     * caps rides the same declaration the descriptor GET carries — the
+     * server judges both verbs against one posture. */
     @POST("api/v1/items/{id}/play")
-    suspend fun play(@Path("id") itemId: String, @Body body: PlayRequest): PlayResponse
+    suspend fun play(
+        @Path("id") itemId: String,
+        @Body body: PlayRequest,
+        @Query("caps") caps: String? = null,
+    ): PlayResponse
 
     /** GET /progress/{item_id} (getProgress). */
     @GET("api/v1/progress/{itemId}")

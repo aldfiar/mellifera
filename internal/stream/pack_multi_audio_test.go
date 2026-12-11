@@ -62,7 +62,7 @@ func TestPackMultiAudioRenditionLayout(t *testing.T) {
 	fixture := makeTwoAudioFixture(t, dir, 12*time.Second) // head 5s + tail 7s: both phases run
 	s := newTestService(t, filepath.Join(dir, "streams"), 5*time.Second)
 
-	build, err := s.Pack(ctx, "it_2a", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil)
+	build, err := s.Pack(ctx, "it_2a", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil, false)
 	if err != nil {
 		t.Fatalf("Pack: %v", err)
 	}
@@ -160,22 +160,23 @@ func TestVariantLayoutKeysOnTotalAudio(t *testing.T) {
 }
 
 // TestEmbeddedAudioProbeFailsOpen pins the build-time source probe
-// (fix-tv-unblock-2 D1): the count reads the ORIGINAL file's real audio
-// streams, and a failed probe fails open to 0 — the layout decision degrades
-// to the sidecar discriminator and the pack never fails on the probe.
+// (fix-tv-unblock-2 D1): the codec list reads the ORIGINAL file's real audio
+// streams in source order, and a failed probe fails open to nil — the layout
+// decision degrades to the sidecar discriminator (len 0) and the pack never
+// fails on the probe.
 func TestEmbeddedAudioProbeFailsOpen(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	s := newTestService(t, filepath.Join(dir, "streams"), 5*time.Second)
 
-	if got := s.embeddedAudioCount(ctx, filepath.Join(dir, "missing.mkv")); got != 0 {
-		t.Fatalf("embeddedAudioCount(missing file) = %d, want the fail-open 0", got)
+	if got := s.embeddedAudioCodecs(ctx, filepath.Join(dir, "missing.mkv")); got != nil {
+		t.Fatalf("embeddedAudioCodecs(missing file) = %v, want the fail-open nil", got)
 	}
-	if got := s.embeddedAudioCount(ctx, dir); got != 0 {
-		t.Fatalf("embeddedAudioCount(directory) = %d, want the fail-open 0", got)
+	if got := s.embeddedAudioCodecs(ctx, dir); got != nil {
+		t.Fatalf("embeddedAudioCodecs(directory) = %v, want the fail-open nil", got)
 	}
 	fixture := makeTwoAudioFixture(t, dir, 2*time.Second)
-	if got := s.embeddedAudioCount(ctx, fixture); got != 2 {
-		t.Fatalf("embeddedAudioCount(two-audio fixture) = %d, want 2 (the file's real audio streams)", got)
+	if got := s.embeddedAudioCodecs(ctx, fixture); len(got) != 2 || got[0] != "aac" || got[1] != "aac" {
+		t.Fatalf("embeddedAudioCodecs(two-audio fixture) = %v, want both aac names in source order", got)
 	}
 }

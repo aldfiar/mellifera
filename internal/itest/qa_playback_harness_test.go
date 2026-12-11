@@ -133,7 +133,7 @@ func pbNewWorld(t *testing.T) *pbWorld {
 		Scan: func(ctx context.Context, libraryID int64) (scan.Result, error) {
 			return scan.Run(ctx, w.scanDep, libraryID)
 		},
-		Playback: func(ctx context.Context, itemID string) (api.Playback, error) {
+		Playback: func(ctx context.Context, itemID string, _ []string) (api.Playback, error) {
 			row, err := st.GetItem(ctx, itemID, access.System())
 			if err != nil {
 				return api.Playback{}, err
@@ -142,7 +142,7 @@ func pbNewWorld(t *testing.T) *pbWorld {
 			if err := json.Unmarshal(row.Document, &doc); err != nil {
 				return api.Playback{}, err
 			}
-			mode, state, playURL, sections, voiceovers, stateReason, _, _, _ := media.Describe(itemID, doc)
+			mode, state, playURL, sections, voiceovers, stateReason, _, _, _ := media.Describe(itemID, doc, stream.Caps{})
 			tok, _ := media.Issue(itemID, time.Now())
 			return api.Playback{Mode: mode, State: state, PlayURL: playURL, StateReason: stateReason, Sections: sections, Voiceovers: voiceovers, Token: tok}, nil
 		},
@@ -158,13 +158,13 @@ func pbNewWorld(t *testing.T) *pbWorld {
 // pbNewQueue constructs and starts the production enrich queue over the world
 // with the given PackItem closure (nil = the plain real pack, mirroring
 // main.go's wiring). leaseTTL <= 0 keeps the production default.
-func (w *pbWorld) pbNewQueue(t *testing.T, packFn func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string) (pack.PackOutcome, error), leaseTTL time.Duration) *enrich.Queue {
+func (w *pbWorld) pbNewQueue(t *testing.T, packFn func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string, transcode bool) (pack.PackOutcome, error), leaseTTL time.Duration) *enrich.Queue {
 	t.Helper()
 	deps := enrich.Deps{Store: w.st, Modules: w.reg, Plugins: w.mgr}
 	deps.PackItem = packFn
 	if packFn == nil {
-		deps.PackItem = func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string) (pack.PackOutcome, error) {
-			build, err := w.media.Pack(ctx, itemID, absPath, ffprobe, voiceovers)
+		deps.PackItem = func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string, transcode bool) (pack.PackOutcome, error) {
+			build, err := w.media.Pack(ctx, itemID, absPath, ffprobe, voiceovers, transcode)
 			return pack.PackOutcome{Playlist: build.Playlist, Nonce: build.Nonce}, err
 		}
 	}
@@ -186,25 +186,25 @@ func (w *pbWorld) pbNewQueue(t *testing.T, packFn func(ctx context.Context, item
 // are the forced siblings main.go hands sweepIntegrity, the descriptor
 // closure, and the play closure: they bypass the drain-time absorption of
 // complete/partial stream states.
-func (w *pbWorld) pbEnqueue(q *enrich.Queue) func(itemID string) error {
-	return func(itemID string) error { return q.EnqueuePack(itemID) }
+func (w *pbWorld) pbEnqueue(q *enrich.Queue) func(itemID string, transcode bool) error {
+	return func(itemID string, transcode bool) error { return q.EnqueuePack(itemID, transcode) }
 }
 
 // pbEnqueueRepack mirrors main.go's EnqueuePackRepack seam.
-func (w *pbWorld) pbEnqueueRepack(q *enrich.Queue) func(itemID string) error {
-	return func(itemID string) error { return q.EnqueuePackRepack(itemID) }
+func (w *pbWorld) pbEnqueueRepack(q *enrich.Queue) func(itemID string, transcode bool) error {
+	return func(itemID string, transcode bool) error { return q.EnqueuePackRepack(itemID, transcode) }
 }
 
 // pbEnqueueUrgentRepack mirrors main.go's EnqueuePackUrgentRepack seam (the
 // play closure's forced dispatch on the urgent lane).
-func (w *pbWorld) pbEnqueueUrgentRepack(q *enrich.Queue) func(itemID string) error {
-	return func(itemID string) error { return q.EnqueuePackUrgentRepack(itemID) }
+func (w *pbWorld) pbEnqueueUrgentRepack(q *enrich.Queue) func(itemID string, transcode bool) error {
+	return func(itemID string, transcode bool) error { return q.EnqueuePackUrgentRepack(itemID, transcode) }
 }
 
 // pbSweep mirrors cmd/mellifera sweepFrontier's snapshot assembly: libraries →
 // series → episodes → orchestrator.Frontier, then EXECUTES the jobs through
 // enqueue. Returns the executed jobs for assertion.
-func (w *pbWorld) pbSweep(t *testing.T, enqueue func(string) error) []orchestrator.Job {
+func (w *pbWorld) pbSweep(t *testing.T, enqueue func(string, bool) error) []orchestrator.Job {
 	t.Helper()
 	ctx := context.Background()
 	cool := map[string]time.Time{}
@@ -249,7 +249,7 @@ func (w *pbWorld) pbSweep(t *testing.T, enqueue func(string) error) []orchestrat
 	}
 	jobs, _, _ := orchestrator.Frontier(in)
 	for _, job := range jobs {
-		if err := enqueue(job.ItemID); err != nil {
+		if err := enqueue(job.ItemID, false); err != nil { // the sweep passes the remux default unconditionally
 			t.Fatalf("sweep enqueue %s: %v", job.ItemID, err)
 		}
 	}

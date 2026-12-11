@@ -45,12 +45,15 @@ type Deps struct {
 	// episode-linked audio sidecar files' absolute paths in document order
 	// (serial-watch-flow D-2), extracted from the document and derived from the
 	// episode's own stored facts by documentVoiceoverPaths — never a client
-	// path. An error is a terminal packaging failure: the lane records a
+	// path. transcode is the payload flag: the
+	// requested build mode — false = the remux default, true = the transcode
+	// build — passed through the lane verbatim; the seam owns its meaning.
+	// An error is a terminal packaging failure: the lane records a
 	// pack_failed ledger row under __streams__ and persists the failed state —
 	// EXCEPT a refusal.PolicyRefusal (playback-capability-gate D4: a policy
 	// verdict, never a pack failure — the failed state persists with the gate
 	// token, no ledger row). Metadata completion is never touched either way.
-	PackItem func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string) (pack.PackOutcome, error)
+	PackItem func(ctx context.Context, itemID, absPath string, ffprobe map[string]any, voiceovers []string, transcode bool) (pack.PackOutcome, error)
 	// FetchGate spaces each plugin's outbound fetches at least its
 	// min_interval_ms apart (enrichment D-5: pacing is contract conformance
 	// the core enforces server-side). Wired flat in cmd/mellifera beside

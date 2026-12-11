@@ -62,17 +62,20 @@ const (
 // packOnPlay executes the pack-on-play decision (D-8) for POST /play: the
 // played item is enqueued into the streams lane exactly when the policy says
 // so, via the PREFERRED lane (eviction D4); the direct floor serves
-// everything else. queued reports the enqueue (202).
-func packOnPlay(ctx context.Context, st *store.Store, enqueue func(string) error, row store.Item, optInCodecs bool) (bool, error) {
+// everything else. queued reports the enqueue (202). transcode is the
+// payload law's bit — the triggering
+// request's build mode, judged once by the caller from the request's caps
+// and carried onto every enqueue this play makes.
+func packOnPlay(ctx context.Context, st *store.Store, enqueue func(string, bool) error, row store.Item, optInCodecs, transcode bool) (bool, error) {
 	doc := decodeItemDoc(row.Document)
-	if queued, handled := legacyRepackOnPlay(enqueue, doc, row.ID, optInCodecs); handled {
+	if queued, handled := legacyRepackOnPlay(enqueue, doc, row.ID, optInCodecs, transcode); handled {
 		return queued, nil // the stale-build decision answered the play
 	}
-	ep := episodeFromDoc(row.ID, doc, streamCooldowns(ctx, st), optInCodecs)
+	ep := episodeFromDoc(row.ID, doc, streamCooldowns(ctx, st), optInCodecs, transcode)
 	if !orchestrator.OnPlay(ep, time.Now()) {
 		return false, nil // direct floor serves it — never pre-warm (D-8)
 	}
-	if err := enqueue(row.ID); err != nil {
+	if err := enqueue(row.ID, transcode); err != nil {
 		// A momentarily full (or stopped) queue must never break the play:
 		// an error here is transient backpressure, not play-blocking — the
 		// next tick or the user's retry re-attempts the pack.
@@ -87,21 +90,24 @@ func packOnPlay(ctx context.Context, st *store.Store, enqueue func(string) error
 // re-versioned by fix-tv-unblock-2 Interfaces 2): a complete-state build
 // older than pack.MasterRuleVersion enqueues exactly ONE repack through the
 // play's preferred lane (eviction D4). A gate-closed stale item skips with
-// ONE INFO line — the old build keeps serving until the knob opens. A
-// current- or FUTURE-version build is not stale (an older constant never
-// re-heals a newer build): handled=false hands back to the ordinary decision.
-func legacyRepackOnPlay(enqueue func(string) error, doc map[string]any, itemID string, optInCodecs bool) (queued, handled bool) {
+// ONE INFO line — the old build keeps serving until the knob opens — unless
+// the payload law fired (transcode true): the
+// ratchet-triggered enqueue proceeds without the opt-in codec knob, the
+// build-time gate re-judging the transcode mode. A current- or
+// FUTURE-version build is not stale (an older constant never re-heals a
+// newer build): handled=false hands back to the ordinary decision.
+func legacyRepackOnPlay(enqueue func(string, bool) error, doc map[string]any, itemID string, optInCodecs, transcode bool) (queued, handled bool) {
 	streams, _ := doc["streams"].(map[string]any)
 	state, _ := streams["state"].(string)
 	nonce, _ := streams["nonce"].(string)
 	if state != stream.StateComplete || nonce == "" || masterRuleVersion(streams) >= pack.MasterRuleVersion {
 		return false, false
 	}
-	if gate := stream.PackGate(itemFacts(doc), optInCodecs); gate != stream.GateOpen {
+	if gate := stream.PackGate(itemFacts(doc), optInCodecs); !transcode && gate != stream.GateOpen {
 		slog.Info("orchestrator: legacy repack skipped", "item", itemID, "reason", string(gate))
 		return false, true
 	}
-	if err := enqueue(itemID); err != nil {
+	if err := enqueue(itemID, transcode); err != nil {
 		slog.Warn("orchestrator: legacy repack enqueue deferred", "item", itemID, "error", err)
 		return false, true
 	}
@@ -127,19 +133,21 @@ func masterRuleVersion(streams map[string]any) int {
 
 // retryFailedPack executes the retry decision for POST /play {retry:true}
 // (playback-capability-gate D4): a failed run re-enqueues exactly when the
-// pack gate opens — a knob-off item refuses with its state_reason token.
+// pack gate opens — a knob-off item refuses with its state_reason token —
+// unless the payload law fired (transcode true): the
+// ratchet-triggered enqueue proceeds without the opt-in codec knob.
 // Nothing failed → (false, nil), the handler's 400 nothing_failed.
-func retryFailedPack(ctx context.Context, st *store.Store, enqueue func(string) error, row store.Item, optInCodecs bool) (bool, error) {
+func retryFailedPack(ctx context.Context, st *store.Store, enqueue func(string, bool) error, row store.Item, optInCodecs, transcode bool) (bool, error) {
 	doc := decodeItemDoc(row.Document)
 	streams, _ := doc["streams"].(map[string]any)
 	state, _ := streams["state"].(string)
 	if state != stream.StateFailed {
 		return false, nil // nothing failed → 400 nothing_failed at the handler
 	}
-	if gate := stream.PackGate(itemFacts(doc), optInCodecs); gate != stream.GateOpen {
+	if gate := stream.PackGate(itemFacts(doc), optInCodecs); !transcode && gate != stream.GateOpen {
 		return false, refusal.PlayRefusal{Reason: string(gate)}
 	}
-	if err := enqueue(row.ID); err != nil {
+	if err := enqueue(row.ID, transcode); err != nil {
 		return false, err
 	}
 	return true, nil // 202 accepted
@@ -155,37 +163,100 @@ func itemFacts(doc map[string]any) map[string]any {
 // newPlayClosure builds the api Deps.Play verb (D-7 — the ONLY playback
 // mutation): retry rides EnqueuePackUrgentRepack (eviction D4) — the forced
 // seam main.go passes, so the drain-time absorption never eats the play
-// verb's packs. The eviction
+// verb's packs. mediaSvc is the pack lane's Service — the opt-in knob rides
+// its OptInCodecs and the payload law's pack-codec judgment rides
+// PackCodecs; transcodeKnob is MELLIFERA_STREAM_TRANSCODE (D4 — the knob
+// rides the cmd closures, never Service state). The payload law's bit is
+// judged ONCE here from the request's caps and carried onto every enqueue
+// the play makes (the forced-seam transcode dispatch when it fires, the
+// remux default otherwise). The eviction
 // re-arm (D3 — see suppressionSet) lives HERE, not inside the pack decisions
 // (their signatures are pinned by tests).
-func newPlayClosure(st *store.Store, enqueue func(string) error, optInCodecs bool, sup *suppressionSet) func(ctx context.Context, itemID string, retry bool, fromSeconds *float64) (bool, error) {
-	return func(ctx context.Context, itemID string, retry bool, _ *float64) (bool, error) {
+func newPlayClosure(st *store.Store, enqueue func(string, bool) error, mediaSvc *stream.Service, transcodeKnob bool, sup *suppressionSet) func(ctx context.Context, itemID string, caps []string, retry bool, fromSeconds *float64) (bool, error) {
+	return func(ctx context.Context, itemID string, caps []string, retry bool, _ *float64) (bool, error) {
 		row, err := st.GetItem(ctx, itemID, access.System())
 		if err != nil {
 			return false, err // sql.ErrNoRows → 404 at the handler
 		}
 		// Eviction D3 — the real play's re-arm (see suppressionSet).
 		sup.clear(itemID)
+		// The payload law: the request's
+		// declared caps decide the build mode every enqueue this play makes.
+		payload := transcodePayload(stream.ParseCaps(caps), decodeItemDoc(row.Document), mediaSvc, transcodeKnob)
 		if !retry {
 			// Pack-on-play (D-8): the played item (a movie the frontier
 			// never fronts, or any unpackaged packable item) gets its
 			// packaging enqueued by the play that asked for it; the
 			// direct floor answers everything else. queued=true → 202.
-			return packOnPlay(ctx, st, enqueue, row, optInCodecs)
+			return packOnPlay(ctx, st, enqueue, row, mediaSvc.OptInCodecs, payload)
 		}
-		return retryFailedPack(ctx, st, enqueue, row, optInCodecs)
+		return retryFailedPack(ctx, st, enqueue, row, mediaSvc.OptInCodecs, payload)
 	}
 }
+
+// reasonTranscodeOff is the build-time policy token for a transcode-mode job
+// that reaches the executor with the transcode knob flipped off between
+// enqueue and build: the persisted failed
+// state carries it verbatim, no pack_failed ledger row — the knob
+// re-enabled, the next ratchet-triggering request re-enqueues with no manual
+// step. The descriptor's refusal vocabulary is unchanged by it (a failed
+// state keeps its value and its retry affordance).
+const reasonTranscodeOff = "transcode_disabled"
 
 // packGateRefusal judges the BUILD-TIME gate (playback-capability-gate D4):
 // a job enqueued under an enabled knob re-consults the same judge right
 // before Pack; a closed verdict wraps refusal.PolicyRefusal BEFORE the
-// failure ledger — a knob setting never charges the 30-day cooldown.
-func packGateRefusal(ff map[string]any, optInCodecs bool) error {
-	if gate := stream.PackGate(ff, optInCodecs); gate != stream.GateOpen {
+// failure ledger — a knob setting never charges the 30-day cooldown. The
+// posture it judges with is packGateVerdict's — the same verdict the
+// job-start log line renders, so log and refusal can never disagree.
+func packGateRefusal(ff map[string]any, optInCodecs, transcode, transcodeKnob bool) error {
+	if gate := packGateVerdict(ff, optInCodecs, transcode, transcodeKnob); gate != stream.GateOpen {
 		return refusal.PolicyRefusal{Reason: string(gate)}
 	}
 	return nil
+}
+
+// packGateVerdict is the gate a pack job's BUILD MODE governs: a
+// transcode-mode job answers to the transcode knob alone (the
+// serve-and-ratchet arm the opt-in gate does not govern) — knob on = open,
+// knob off = the flip token — while a remux-mode job keeps stream.PackGate
+// over the opt-in knob verbatim. One judge for both consumers, so a ratchet
+// deployment can never log codec_not_opted_in over a build that publishes
+// transcode.
+func packGateVerdict(ff map[string]any, optInCodecs, transcode, transcodeKnob bool) stream.Gate {
+	if transcode {
+		if !transcodeKnob {
+			return stream.Gate(reasonTranscodeOff)
+		}
+		return stream.GateOpen
+	}
+	return stream.PackGate(ff, optInCodecs)
+}
+
+// transcodePayload judges the payload law:
+// the triggering request's declaration is PRESENT, the pack's codecs name
+// HEVC, the declaration lacks hevc, and the transcode knob is enabled. The
+// pack codecs read PackCodecs — the describeCodecs source: the recorded
+// value wins, a namespace predating the record composes from the stored
+// source facts, nil fails open — so an unpackaged HEVC item reads its source
+// codecs and a hevc-lacking client's play builds the H.264 pack directly.
+// Caps-ABSENT requests always remux whatever the knobs.
+func transcodePayload(caps stream.Caps, doc map[string]any, mediaSvc *stream.Service, transcodeKnob bool) bool {
+	return transcodeKnob && caps.Present() && !caps.Video["hevc"] &&
+		packNamesHEVC(mediaSvc.PackCodecs(doc))
+}
+
+// packNamesHEVC reports whether any of the pack's RFC 6381 codec strings
+// names HEVC — the hvc1/hev1 sample entries the codecs composition writes
+// for hevc sources (internal/stream's table). Absent codecs (the fail-open
+// nil) name nothing: an item whose codecs cannot be composed always remuxes.
+func packNamesHEVC(codecs []string) bool {
+	for _, cs := range codecs {
+		if strings.HasPrefix(cs, "hvc1.") || strings.HasPrefix(cs, "hev1.") {
+			return true
+		}
+	}
+	return false
 }
 
 // logPackGate emits the job-start line (pack-manifest-audio D7): ONE
@@ -199,6 +270,15 @@ func logPackGate(itemID string, ff map[string]any, gate stream.Gate) {
 	}
 	slog.Info("pack: gate", "item", itemID, "class", string(stream.Classify(ff, true)),
 		"gate", verdict, "codecs", packGateCodecs(ff))
+}
+
+// logPackJobGate emits the job-start line with the verdict the job's BUILD
+// MODE governs (packGateVerdict — the same posture packGateRefusal judges
+// the build with): a transcode job's gate tracks the transcode knob, a
+// remux job's stays on the opt-in gate. The rendered line itself stays
+// knob-free — logPackGate renders whatever verdict it is handed.
+func logPackJobGate(itemID string, ff map[string]any, optInCodecs, transcode, transcodeKnob bool) {
+	logPackGate(itemID, ff, packGateVerdict(ff, optInCodecs, transcode, transcodeKnob))
 }
 
 // packGateCodecs renders the ffprobe facts into one compact codec-fact
@@ -353,9 +433,12 @@ func (s *suppressionSet) snapshot() map[string]bool {
 // through the absorbing enqueue; the integrity sweep's broken-build
 // re-fronts are complete-state BY DESIGN and dispatch through the
 // EXPLICIT-repack repackEnqueue — the drain-time absorption must not eat
-// them (packaged-playback's frontier requirement orders the rebuild).
+// them (packaged-playback's frontier requirement orders the rebuild). Both
+// seams carry the lane's payload flag; the sweep passes the remux default
+// unconditionally (the frontier and the
+// sweep never encode).
 // Never fatal — the next tick retries.
-func newSweep(st *store.Store, root string, validate func(itemID, nonce string) error, enqueue, repackEnqueue func(string) error, budgetBytes int64, optInCodecs bool, sup *suppressionSet, served *servedIndex) func(context.Context) {
+func newSweep(st *store.Store, root string, validate func(itemID, nonce string) error, enqueue, repackEnqueue func(string, bool) error, budgetBytes int64, optInCodecs bool, sup *suppressionSet, served *servedIndex) func(context.Context) {
 	return func(ctx context.Context) {
 		fronted, demote := sweepFrontier(ctx, st, root, enqueue, budgetBytes, optInCodecs, sup, served)
 		sweepDemotion(ctx, st, root, demote, sup)
@@ -374,7 +457,7 @@ func newSweep(st *store.Store, root string, validate func(itemID, nonce string) 
 // set (eviction D3 — see suppressionSet); served = the served-read index,
 // whose live-session item projection feeds FrontierIn.Playing (zero new
 // store reads — recency is already in hand).
-func sweepFrontier(ctx context.Context, st *store.Store, root string, enqueue func(string) error, budgetBytes int64, optInCodecs bool, sup *suppressionSet, served *servedIndex) (map[string]bool, []string) {
+func sweepFrontier(ctx context.Context, st *store.Store, root string, enqueue func(string, bool) error, budgetBytes int64, optInCodecs bool, sup *suppressionSet, served *servedIndex) (map[string]bool, []string) {
 	libs, err := st.ListLibraries(ctx, access.System())
 	if err != nil {
 		slog.Warn("orchestrator: list libraries failed", "error", err)
@@ -414,7 +497,7 @@ func sweepFrontier(ctx context.Context, st *store.Store, root string, enqueue fu
 	}
 	jobs, fronted, demote := orchestrator.Frontier(in)
 	for _, job := range jobs {
-		if err := enqueue(job.ItemID); err != nil {
+		if err := enqueue(job.ItemID, false); err != nil {
 			slog.Warn("orchestrator: enqueue failed", "item", job.ItemID, "reason", job.Reason, "error", err)
 			continue
 		}
@@ -651,7 +734,7 @@ func resetStreamsState(ctx context.Context, st *store.Store, itemID, nonce strin
 // row: a policy refusal is never a pack failure, and the sweep must not loop
 // on a refusal it can never heal. SUPPRESSED items (eviction D3 — see
 // suppressionSet) skip ahead of the gate. Never fatal.
-func sweepIntegrity(ctx context.Context, st *store.Store, root string, validate func(itemID, nonce string) error, enqueue func(string) error, optInCodecs bool, sup *suppressionSet) {
+func sweepIntegrity(ctx context.Context, st *store.Store, root string, validate func(itemID, nonce string) error, enqueue func(string, bool) error, optInCodecs bool, sup *suppressionSet) {
 	idDirs, err := os.ReadDir(root)
 	if err != nil {
 		return // no artifact root yet
@@ -698,7 +781,7 @@ func sweepIntegrity(ctx context.Context, st *store.Store, root string, validate 
 				"item", job.ItemID, "reason", string(gate))
 			continue // no enqueue, no ledger row — the knob owns the heal
 		}
-		if err := enqueue(job.ItemID); err != nil {
+		if err := enqueue(job.ItemID, false); err != nil {
 			slog.Warn("orchestrator: repack enqueue failed", "item", job.ItemID, "error", err)
 			continue
 		}
@@ -709,13 +792,17 @@ func sweepIntegrity(ctx context.Context, st *store.Store, root string, validate 
 // episodeFromDoc projects one item document into the orchestrator's narrow
 // Episode input: the pack gate (D1 — the single judge every pack seam
 // consults), the published-build state, and the pack_failed cooldown
-// deadline (zero when none).
-func episodeFromDoc(itemID string, doc map[string]any, cool map[string]time.Time, optInCodecs bool) orchestrator.Episode {
+// deadline (zero when none). transcode is the payload law's bit: a
+// ratchet-triggered request makes the item
+// packable even where the opt-in knob closes the remux gate — the one
+// packaging path the opt-in gate does not govern. The sweep path passes the
+// remux default: the frontier never encodes.
+func episodeFromDoc(itemID string, doc map[string]any, cool map[string]time.Time, optInCodecs, transcode bool) orchestrator.Episode {
 	streams, _ := doc["streams"].(map[string]any)
 	state, _ := streams["state"].(string)
 	return orchestrator.Episode{
 		ItemID:    itemID,
-		Packable:  stream.PackGate(itemFacts(doc), optInCodecs) == stream.GateOpen,
+		Packable:  transcode || stream.PackGate(itemFacts(doc), optInCodecs) == stream.GateOpen,
 		Packaged:  state == stream.StatePartial || state == stream.StateComplete,
 		CoolUntil: cool[itemID],
 	}

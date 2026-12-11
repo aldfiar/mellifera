@@ -42,12 +42,21 @@ const (
 // (repack-descriptor-trigger): a legacy build enqueues exactly ONE repack
 // through the forced EnqueuePackRepack seam — legacy builds are complete BY
 // DESIGN, so the drain-time absorption must not eat the re-front — while the
-// GET still answers the current old build. enqueue is that forced seam;
-// optInCodecs is the pack gate's opt-in knob. Otherwise read-only by
+// GET still answers the current old build. It also runs the capability-
+// triggered ratchet: a COMPLETE remux build
+// whose codecs name hevc, requested by a declared client lacking hevc under
+// the enabled transcode knob, enqueues exactly ONE transcode repack through
+// the same forced seam — the lane's per-item lease absorbs repeated GETs —
+// while the old build still answers. enqueue is that forced seam;
+// optInCodecs is the pack gate's opt-in knob; transcodeKnob is
+// MELLIFERA_STREAM_TRANSCODE (the knob rides the cmd closures, never Service
+// state); caps is the request's raw
+// declaration tokens, parsed HERE (the domain closure owns the vocabulary)
+// and handed to Describe. Otherwise read-only by
 // contract: nothing here WRITES packaging state — the enqueue is the
 // lane's normal trigger, the answer never changes for it, and the lane's
 // per-item lease absorbs repeated GETs (never re-enqueued per request).
-func playbackDescriptor(ctx context.Context, st *store.Store, mediaSvc *stream.Service, enqueue func(string) error, optInCodecs bool, itemID string) (api.Playback, error) {
+func playbackDescriptor(ctx context.Context, st *store.Store, mediaSvc *stream.Service, enqueue func(string, bool) error, optInCodecs, transcodeKnob bool, itemID string, caps []string) (api.Playback, error) {
 	row, err := st.GetItem(ctx, itemID, access.System())
 	if err != nil {
 		return api.Playback{}, err // sql.ErrNoRows → 404 at the handler
@@ -56,6 +65,9 @@ func playbackDescriptor(ctx context.Context, st *store.Store, mediaSvc *stream.S
 	if err := json.Unmarshal(row.Document, &doc); err != nil {
 		return api.Playback{}, err
 	}
+	// The payload law: the request's declared caps decide the build mode
+	// every enqueue this GET makes.
+	payload := transcodePayload(stream.ParseCaps(caps), doc, mediaSvc, transcodeKnob)
 	// Lazy repack trigger (repack-descriptor-trigger), BEFORE the answer is
 	// composed: the same stale-build decision as the play verb, byte-for-byte
 	// legacyRepackOnPlay semantics — complete state + a build nonce + a rule
@@ -64,8 +76,23 @@ func playbackDescriptor(ctx context.Context, st *store.Store, mediaSvc *stream.S
 	// deliberately dropped: the GET never blocks on the decision and never
 	// changes its answer — the descriptor below still serves the current old
 	// build while the repack runs.
-	legacyRepackOnPlay(enqueue, doc, itemID, optInCodecs)
-	mode, state, playURL, sections, voiceovers, stateReason, codecs, codecsSrc, layout := mediaSvc.Describe(itemID, doc)
+	legacyRepackOnPlay(enqueue, doc, itemID, optInCodecs, payload)
+	// The ratchet arm: a COMPLETE build (the
+	// stale leg above already carried its repack) whose codecs name hevc to
+	// a hevc-lacking declared client under the enabled knob enqueues exactly
+	// one transcode repack — the lease absorbs the repeats, the opt-in gate
+	// is out of the way, and the answer below still serves the old build.
+	if payload {
+		streams, _ := doc["streams"].(map[string]any)
+		if state, _ := streams["state"].(string); state == stream.StateComplete {
+			if err := enqueue(itemID, true); err != nil {
+				slog.Warn("orchestrator: transcode ratchet enqueue deferred", "item", itemID, "error", err)
+			} else {
+				slog.Info("orchestrator: transcode ratchet queued", "item", itemID)
+			}
+		}
+	}
+	mode, state, playURL, sections, voiceovers, stateReason, codecs, codecsSrc, layout := mediaSvc.Describe(itemID, doc, stream.ParseCaps(caps))
 	// File-missing projection (tombstone-lifecycle D6): the direct floor's
 	// playable truth is the source file, so a direct answer stats the resolved
 	// original — the same parsed.absolute_path stamp originalResolver and the

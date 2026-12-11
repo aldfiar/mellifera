@@ -61,7 +61,7 @@ func packWithVoiceovers(t *testing.T, dur, head time.Duration) (master, buildDir
 	v2 := makeVoiceover(t, dir, "vo2.mka", 800, dur)
 	s := newTestService(t, filepath.Join(dir, "streams"), head)
 	build, err := s.Pack(ctx, "it_m", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}},
-		[]string{v1, v2})
+		[]string{v1, v2}, false)
 	if err != nil {
 		t.Fatalf("Pack: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestMasterPlaylist(t *testing.T) {
 		vo := makeVoiceover(t, dir, "vo.mka", 600, 12*time.Second)
 		s := newTestService(t, filepath.Join(dir, "streams"), 600*time.Second) // head-only publish path
 		build, err := s.Pack(ctx, "it_deg", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}},
-			[]string{vo})
+			[]string{vo}, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}
@@ -308,7 +308,7 @@ func TestMasterPlaylist(t *testing.T) {
 		fixture := makeH264Fixture(t, dir, 12*time.Second)
 		s := newTestService(t, filepath.Join(dir, "streams"), 5*time.Second) // head 5s + tail 7s: both phases run
 
-		build, err := s.Pack(ctx, "it_sv", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil)
+		build, err := s.Pack(ctx, "it_sv", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}
@@ -374,7 +374,7 @@ func TestMasterPlaylist(t *testing.T) {
 		fixture := makeH264Fixture(t, dir, 12*time.Second)
 		s := newTestService(t, filepath.Join(dir, "streams"), 600*time.Second) // the whole file IS the head chunk
 
-		build, err := s.Pack(ctx, "it_svh", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil)
+		build, err := s.Pack(ctx, "it_svh", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}
@@ -402,7 +402,7 @@ func TestMasterPlaylist(t *testing.T) {
 		fixture := makeFixture(t, dir, 12*time.Second) // mpeg4 video: outside the composition table
 		s := newTestService(t, filepath.Join(dir, "streams"), 600*time.Second)
 
-		build, err := s.Pack(ctx, "it_svd", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil)
+		build, err := s.Pack(ctx, "it_svd", fixture, map[string]any{"format": map[string]any{"duration": "12.0"}}, nil, false)
 		if err != nil {
 			t.Fatalf("Pack: %v", err)
 		}

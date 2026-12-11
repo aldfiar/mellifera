@@ -2835,6 +2835,10 @@ paths:
         name: id
         required: true
         type: string
+      - description: comma-separated client capability tokens (raw; judged domain-side)
+        in: query
+        name: caps
+        type: string
       - description: play options
         in: body
         name: request
@@ -2873,6 +2877,10 @@ paths:
         in: path
         name: id
         required: true
+        type: string
+      - description: comma-separated client capability tokens (raw; judged domain-side)
+        in: query
+        name: caps
         type: string
       responses:
         "200":
