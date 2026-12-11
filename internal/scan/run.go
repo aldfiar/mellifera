@@ -494,9 +494,10 @@ const (
 // "deleted", which heals to "ready" on re-observation (tombstone-lifecycle
 // D3; without the heal a restored file stays dead forever). Tier A keys on
 // parsed alone and carries every derived namespace forward verbatim; tier B
-// (parsed equal, ffprobe drifted, baseChanged) carries them MINUS `streams`
-// — packaging state keys on parsed+ffprobe, so drifted media invalidates any
-// packaged artifact. Any other GetItem error is soft (AC-6): a warning names
+// (parsed equal, ffprobe drifted, baseChanged) carries them MINUS the
+// content-level namespaces (`streams`, `markers`) — packaging state keys on
+// parsed+ffprobe, so drifted media invalidates any packaged artifact. Any
+// other GetItem error is soft (AC-6): a warning names
 // the file and the error, and the empty status sentinel tells persist to
 // skip the file — a bad read must not collapse into a first scan and
 // document-replace a published item (the hourly repack churn defect).
@@ -518,7 +519,8 @@ func nextScanState(ctx context.Context, st *store.Store, libraryID int64, fileID
 		return scanStatusStale, nil // parsed identity changed: every derived namespace is invalid
 	}
 	// Parsed unchanged: preserve the prior status, carry the derived namespaces
-	// minus `streams` when the ffprobe base also drifted (tier B). A prior
+	// minus `streams` and `markers` when the ffprobe base also drifted (tier
+	// B). A prior
 	// "deleted" heals to "ready": the re-observation is the evidence the file
 	// lives again — a wrongful (offline root, R1) or restored tombstone lifts
 	// on the next healthy rescan (tombstone-lifecycle D3).
@@ -556,10 +558,11 @@ func parsedChanged(priorRaw json.RawMessage, refreshed map[string]any) bool {
 }
 
 // derivedCarry returns the prior document's derived namespaces — every key
-// EXCEPT the reserved base set {parsed, ffprobe}, plus `streams` when
-// dropStreams (tier B) — for the caller to merge onto the fresh base. The
-// subtraction is key-set-driven, so any future derived namespace survives a
-// re-scan without a code change. An unreadable prior yields nil.
+// EXCEPT the reserved base set {parsed, ffprobe}, plus the content-level
+// namespaces {streams, markers} when dropStreams (tier B) — for the caller to
+// merge onto the fresh base. The subtraction is key-set-driven, so any future
+// derived namespace survives a re-scan without a code change. An unreadable
+// prior yields nil.
 func derivedCarry(priorRaw json.RawMessage, refreshed map[string]any, dropStreams bool) map[string]any {
 	var prior map[string]any
 	if len(priorRaw) == 0 || json.Unmarshal(priorRaw, &prior) != nil || prior == nil {
@@ -567,7 +570,10 @@ func derivedCarry(priorRaw json.RawMessage, refreshed map[string]any, dropStream
 	}
 	reserved := map[string]bool{"parsed": true, "ffprobe": true}
 	if dropStreams {
+		// ffprobe drift invalidates every content-level derived fact: packaging
+		// keys on parsed+ffprobe, and markers describe the pre-drift decode.
 		reserved["streams"] = true
+		reserved["markers"] = true
 	}
 	carry := make(map[string]any, len(prior))
 	for k, v := range prior {

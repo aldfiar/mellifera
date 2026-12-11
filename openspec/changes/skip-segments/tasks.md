@@ -40,4 +40,4 @@
 ## 7 - Ship readiness
 
 - [ ] 7.1 Regenerate web/dist from the final SPA source so the embedded bundle carries the marker flip (npm build = tsc + vite), and spot-check OFF-inertia by re-running the knob-off test — the full suite runs at GATE 2, never here.
-  verify: (cd web && npm run build) || exit 1; test -f web/dist/index.html || exit 1; go test ./cmd/mellifera/ -run 'TestSegmentsKnobOffRegistersNothing' -count=1 || exit 1
+  verify: (cd web && npm run build) || exit 1; test -f internal/web/dist/index.html || exit 1; go test ./cmd/mellifera/ -run 'TestSegmentsKnobOffRegistersNothing' -count=1 || exit 1

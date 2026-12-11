@@ -3,17 +3,19 @@ import type { PlaybackSection } from "@/lib/api";
 
 // Skip-section classification (watch-flow-polish 3.1, design D2 — SPA-side,
 // served data only): a descriptor section classifies as a skippable intro or
-// credits range ONLY when it is a served chapter (`kind === "chapter"`), both
+// credits range ONLY when it is a served chapter or marker section
+// (`kind === "chapter" || kind === "marker"` — markers arrive from the
+// server's skip detection, already start-ordered beside the chapters), both
 // `start` and `end` are present, and the served lowercase title matches the
-// small intro/credits lexicon. Anything else — a marker section, an
-// end-less chapter, an unknown title — classifies to nothing: the SPA never
+// small intro/credits lexicon. Anything else — an end-less chapter, an
+// unknown title, an unknown kind — classifies to nothing: the SPA never
 // fabricates a skip range (honest absence). The lexicon is UI vocabulary —
 // presentation copy classifying what to call the chip — never a new wire
 // field; the served shape is consumed exactly as `internal/stream` projects
 // it. Pure module — no React, no DOM; unit-tested in skipSections.test.ts and
 // driven directly by task 4.1's committed golden fixture.
 
-// SkipKind — the two presentation classes a chapter can carry.
+// SkipKind — the two presentation classes a classifiable section can carry.
 export type SkipKind = "intro" | "credits";
 
 // SkipSection — one classified range: the presentation kind plus the
@@ -31,10 +33,10 @@ const INTRO_TITLES: ReadonlySet<string> = new Set(["intro", "опенинг", "o
 const CREDITS_TITLES: ReadonlySet<string> = new Set(["credits", "титры", "ending", "outro", "ed"]);
 
 // classifySkipSection — one served section → its classified range, or null
-// when it does not qualify (non-chapter kind, missing start/end, unknown or
-// absent title, degenerate range).
+// when it does not qualify (neither chapter nor marker kind, missing
+// start/end, unknown or absent title, degenerate range).
 export function classifySkipSection(section: PlaybackSection): SkipSection | null {
-  if (section.kind !== "chapter") {
+  if (section.kind !== "chapter" && section.kind !== "marker") {
     return null;
   }
   const { start, end } = section;

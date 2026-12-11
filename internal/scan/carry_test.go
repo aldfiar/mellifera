@@ -244,7 +244,7 @@ func TestRescanCarriesEnrichmentNamespaces(t *testing.T) {
 // the re-scan carries the SAME parsed but a DIFFERENT FfprobeJson (scanner
 // toolchain drift). The derived namespaces survive verbatim, the ffprobe blob
 // refreshes to the new value (the fresh base wins for the reserved keys), and
-// `streams` alone is dropped — packaging state keys on parsed+ffprobe, so the
+// `streams` is dropped — packaging state keys on parsed+ffprobe, so the
 // changed probe invalidates any packaged artifact. The status is preserved: an
 // ffprobe-only drift must not regress a ready row.
 func TestFfprobeDriftKeepsEnrichmentDropsStreams(t *testing.T) {
@@ -261,7 +261,7 @@ func TestFfprobeDriftKeepsEnrichmentDropsStreams(t *testing.T) {
 	doc, status := rescanOnce(t, s, r, libID, rescanFile, identify)
 	for k, want := range derived {
 		if k == "streams" {
-			continue // tier B drops exactly streams
+			continue // tier B drops streams; markers drop beside it (same drift law)
 		}
 		got, ok := doc[k]
 		if !ok {
@@ -313,5 +313,66 @@ func TestChangedParsedDropsDerivedNamespaces(t *testing.T) {
 	}
 	if status != "stale" {
 		t.Errorf("status = %q, want stale (parsed identity changed)", status)
+	}
+}
+
+// TestRescanCarryMarkers is the markers arm of the two-tier carry law: the
+// detected-skip-segments envelope is a content-level derived fact, so a
+// parsed-unchanged re-scan carries it verbatim (the upsert would otherwise
+// wipe the sweep's stored envelope on every janitor pass) and an ffprobe
+// drift drops it alongside `streams` — the drifted probe describes a decode
+// the markers no longer belong to.
+func TestRescanCarryMarkers(t *testing.T) {
+	identify := mkIdentified("f1", `{"title":"Breaking Bad","season":1,"episode":1}`)
+	probeA := []byte(`{"format":{"duration":"120.5"}}`)
+	probeB := []byte(`{"format":{"duration":"120.6","bit_rate":"8000000"}}`)
+	priorFile := mkFile("f1", "Show/S01E01.mkv", probeA, nil)
+	envelope := map[string]any{
+		"v": float64(1),
+		"segments": []any{
+			map[string]any{"kind": "intro", "start": float64(12), "end": float64(102)},
+		},
+	}
+	derived := rescanDerived()
+	derived["markers"] = envelope
+
+	cases := []struct {
+		name        string
+		rescanFile  *scannerv1.DiscoveredFile
+		wantMarkers bool
+	}{
+		{
+			name:        "parsed_unchanged_rescan_preserves_markers",
+			rescanFile:  priorFile,
+			wantMarkers: true,
+		},
+		{
+			name:        "ffprobe_drift_drops_markers_alongside_streams",
+			rescanFile:  mkFile("f1", "Show/S01E01.mkv", probeB, nil),
+			wantMarkers: false,
+		},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			s, r, libID := setupStore(t)
+			seedItemWithDerived(t, s, libID, priorFile, identify, derived, tvMod(t, r).SchemaVersion)
+
+			doc, status := rescanOnce(t, s, r, libID, tc.rescanFile, identify)
+			got, ok := doc["markers"]
+			if ok != tc.wantMarkers {
+				t.Errorf("markers namespace present = %t, want %t (doc=%s)", ok, tc.wantMarkers, canonicalJSON(doc))
+			}
+			if tc.wantMarkers && !canonicalEqual(got, envelope) {
+				t.Errorf("carried markers = %s, want %s (verbatim carry)", canonicalJSON(got), canonicalJSON(envelope))
+			}
+			// streams rides the same branch in both arms — markers never drop alone.
+			if _, ok := doc["streams"]; ok != tc.wantMarkers {
+				t.Errorf("streams namespace present = %t, want %t (markers drop beside streams)", ok, tc.wantMarkers)
+			}
+			if status != "ready" {
+				t.Errorf("status = %q, want ready (both tiers preserve the prior status)", status)
+			}
+		})
 	}
 }

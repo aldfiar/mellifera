@@ -57,10 +57,10 @@ const (
 	ReasonFileMissing        = "file_missing"
 )
 
-// SectionKindChapter is the only section kind produced in v1 (projected from
-// container chapters). SectionKindMarker is reserved for future
-// plugin-detected boundaries and MUST NOT be produced (spec: "Sections from
-// container chapters").
+// SectionKindChapter sections project from container chapters
+// (projectChapters). SectionKindMarker sections project only from the stored
+// markers namespace (projectMarkers) — the one permitted producer of the
+// marker kind; container chapters and client input never produce it.
 const (
 	SectionKindChapter = "chapter"
 	SectionKindMarker  = "marker"
@@ -89,8 +89,9 @@ const (
 // pack-manifest-audio D7 — INV4: the source rides the decision log, the wire
 // is untouched); layout is the lane's persisted layoutName, hls answers only
 // (streamLayout — fix-tv-unblock-2 Interfaces 1); sections and voiceovers
-// project stored facts only (projectChapters, projectVoiceovers —
-// serial-watch-flow D-2), ordered, never a re-probe, never a write. caps
+// project stored facts only (projectChapters, projectMarkers,
+// projectVoiceovers — serial-watch-flow D-2), merged and ordered by start,
+// never a re-probe, never a write. caps
 // applies the monotone caps rule at the
 // honesty projection — the rule's one consumption point: a zero declaration
 // answers byte-identical to the shipped projection, a declaration can only
@@ -102,6 +103,10 @@ func (s *Service) Describe(itemID string, doc map[string]any, caps Caps) (mode, 
 	state = streamState(doc["streams"])
 	voiceovers = projectVoiceovers(doc["parsed"])
 	chapters := projectChapters(doc["ffprobe"])
+	if markers := projectMarkers(doc["markers"]); len(markers) > 0 {
+		chapters = append(chapters, markers...)
+		sortByStart(chapters)
+	}
 	token, _ := s.Issue(itemID, timeNow())
 	floorURL := mediaPrefix + "/" + itemID + "/original?" + tokenQuery + "=" + token
 	ans := floorAnswer{mode: ModeDirect, state: state, playURL: floorURL, codecsSrc: codecsSrcNone, floorURL: floorURL}
@@ -379,10 +384,10 @@ func streamPlaylist(v any) string {
 }
 
 // projectChapters projects the verbatim ffprobe blob's chapters into the
-// descriptor's section shape, ordered by start time. Only chapters — the
-// marker kind is reserved and never produced (spec: "Sections from container
-// chapters"). Unparseable or absent chapters yield an empty list; sections
-// project from stored facts, never a re-probe.
+// descriptor's section shape, ordered by start time. Chapters only — the
+// marker kind projects from the stored markers namespace (projectMarkers),
+// never here. Unparseable or absent chapters yield nil; sections project
+// from stored facts, never a re-probe.
 func projectChapters(ffprobe any) []map[string]any {
 	probe, ok := ffprobe.(map[string]any)
 	if !ok {
@@ -414,9 +419,62 @@ func projectChapters(ffprobe any) []map[string]any {
 		}
 		out = append(out, sec)
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return out[i]["start"].(float64) < out[j]["start"].(float64)
+	sortByStart(out)
+	return out
+}
+
+// sortByStart orders sections in place by start time (stable — equal starts
+// keep their relative order).
+func sortByStart(sections []map[string]any) {
+	sort.SliceStable(sections, func(i, j int) bool {
+		return sections[i]["start"].(float64) < sections[j]["start"].(float64)
 	})
+}
+
+// projectMarkers projects the stored markers envelope (doc["markers"],
+// skip-detection) into the descriptor's section shape: each usable segment
+// becomes {kind:"marker", start, end, title} with title carrying the
+// segment's classification (intro|credits — the closed vocabulary; a kind
+// outside it is dropped, an unknown kind would render a chip-less
+// "Section N" button). A segment without a usable start, with end <= start,
+// or with a kind outside the vocabulary is dropped; an absent or unreadable
+// namespace yields nil (fail-open). Envelope fields beyond the segment
+// facts — the rule version, the consensus counts — never project. Stored
+// facts only — never a re-probe, never a write.
+func projectMarkers(markers any) []map[string]any {
+	m, ok := markers.(map[string]any)
+	if !ok {
+		return nil
+	}
+	raw, ok := m["segments"].([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(raw))
+	for _, c := range raw {
+		seg, ok := c.(map[string]any)
+		if !ok {
+			continue
+		}
+		start, ok := seg["start"].(float64)
+		if !ok {
+			continue
+		}
+		end, ok := seg["end"].(float64)
+		if !ok || end <= start {
+			continue
+		}
+		kind, _ := seg["kind"].(string)
+		if kind != "intro" && kind != "credits" {
+			continue
+		}
+		out = append(out, map[string]any{
+			"kind":  SectionKindMarker,
+			"start": round3(start),
+			"end":   round3(end),
+			"title": kind,
+		})
+	}
 	return out
 }
 

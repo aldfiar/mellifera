@@ -66,6 +66,29 @@ func watchedChapter(title, start, end string) map[string]any {
 	return ch
 }
 
+// watchedMarker builds one markers-envelope segment (kind, start, end) —
+// the sweep's stamp shape for a detected segment.
+func watchedMarker(kind string, start, end float64) map[string]any {
+	return map[string]any{"kind": kind, "start": start, "end": end}
+}
+
+// watchedMarkers stamps the stored markers envelope on a built doc,
+// re-round-tripping so the namespace carries the decoded shape the predicate
+// reads (segments as []any, boundaries as float64).
+func watchedMarkers(t *testing.T, doc map[string]any, segments ...map[string]any) map[string]any {
+	t.Helper()
+	doc["markers"] = map[string]any{"v": 1, "segments": segments}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal doc: %v", err)
+	}
+	rounded := map[string]any{}
+	if err := json.Unmarshal(b, &rounded); err != nil {
+		t.Fatalf("decode doc: %v", err)
+	}
+	return rounded
+}
+
 // TestWatchedSemantics covers the completion-aware watched predicate (design
 // D5; spec "Completion-aware watched semantics") at its three joints: the
 // pure predicate over stored facts (episodeWatched — the five spec scenarios'
@@ -185,6 +208,42 @@ func TestWatchedSemantics(t *testing.T) {
 				}),
 				position: 1500,
 				want:     true,
+			},
+			{
+				// The detector's credits floor applies where the container
+				// chapters stay silent — watched below the 90% point.
+				name:     "marker_credits_counts_below_floor",
+				doc:      watchedMarkers(t, watchedDoc(t, "1800"), watchedMarker("credits", 1200, 1750)),
+				position: 1300,
+				want:     true,
+			},
+			{
+				// Container chapters keep priority: a classified chapter
+				// suppresses the detected segment even where the marker alone
+				// would watch.
+				name:     "chapter_credits_outranks_marker_segment",
+				doc:      watchedMarkers(t, watchedDoc(t, "1800", watchedChapter("credits", "1500", "1780")), watchedMarker("credits", 100, 400)),
+				position: 200,
+				want:     false,
+			},
+			{
+				// The earliest detected credits start is the threshold.
+				name: "earliest_marker_credits_start_is_threshold",
+				doc: watchedMarkers(t, watchedDoc(t, "1800"),
+					watchedMarker("credits", 1200, 1750),
+					watchedMarker("credits", 900, 1100),
+				),
+				position: 950,
+				want:     true,
+			},
+			{
+				// A degenerate detected range is never a skip range — and no
+				// classifiable credits fact (chapter or marker) anywhere keeps
+				// the conservative answer, the 90% rule alone applying.
+				name:     "no_credits_facts_stays_conservative",
+				doc:      watchedMarkers(t, watchedDoc(t, "1800"), watchedMarker("credits", 1500, 1500)),
+				position: 1600,
+				want:     false,
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
