@@ -11,7 +11,7 @@
 // library's module to its ScannerBinding and forwards it to the plugin manager;
 // this package never branches on media_type and carries it only as a string.
 //
-// # Public API (7 symbols — under 8)
+// # Public API (8 symbols — at threshold)
 //
 //   - Registry: the in-memory cache of module configs.
 //   - Module: one module config (id, media_type, schema_version, identity_fields
@@ -21,6 +21,9 @@
 //   - MetadataSourceBinding: one enrichment-source slot (plugin, capability,
 //     priority, enabled, auth_mode, display_fields, options) the enrich chain
 //     reads from config.
+//   - FilterField: one entry of a module's filter_fields declaration — the
+//     facet key it serves and the query param listings filter by (nil slice
+//     ⇒ the implicit facet trio; a declaration replaces it wholesale).
 //   - Open: seeds the built-in TV module, loads enabled modules, returns *Registry.
 //   - Get: cache-only lookup of one module by id.
 //   - List: cache-only snapshot of all enabled modules.
@@ -41,10 +44,12 @@
 //     internal/plugin, internal/scan, or internal/api (contracts.md §10 import
 //     map). It never calls sql.Open — store is the sole *sql.DB opener; module
 //     reads the modules table through store.DB().
-//   - INV4: 7 exported symbols (4 types + 3 funcs), under 8. MetadataSourceBinding
-//     models the metadata_sources config slot; the seeded TV module lists
-//     tv-parser at priority 1 so a fresh install runs the local parser (AC-1),
-//     with kinopoisk/tmdb retained as the designed Phase B sources.
+//   - INV4: 8 exported symbols (5 types + 3 funcs), at threshold. FilterField
+//     models the filter_fields config slot (dynamic-metadata-filters);
+//     MetadataSourceBinding models the metadata_sources config slot; the
+//     seeded TV module lists tv-parser at priority 1 so a fresh install runs
+//     the local parser (AC-1), with kinopoisk/tmdb retained as the designed
+//     Phase B sources.
 //   - INV5 (element-pages D-1, AC-4): presentation declarations (identity_fields,
 //     display_fields) and every media-type/field literal live ONLY in module
 //     seed config — the core carries them as opaque strings and never branches

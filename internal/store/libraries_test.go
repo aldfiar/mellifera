@@ -6,8 +6,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/mellifera/mellifera/internal/access"
@@ -135,7 +137,7 @@ func TestLibraryStreamsEnabledRoundtrip(t *testing.T) {
 			t.Fatalf("CreateLibrary: %v", err)
 		}
 		off := false
-		got, err := s.UpdateLibrary(ctx, id, nil, nil, &off, nil, nil)
+		got, err := s.UpdateLibrary(ctx, id, nil, nil, &off, nil, nil, nil)
 		if err != nil {
 			t.Fatalf("UpdateLibrary(off): %v", err)
 		}
@@ -143,7 +145,7 @@ func TestLibraryStreamsEnabledRoundtrip(t *testing.T) {
 			t.Fatalf("UpdateLibrary(off).StreamsEnabled = true, want false")
 		}
 		// A nil pointer leaves the gate untouched (partial-update contract).
-		got, err = s.UpdateLibrary(ctx, id, nil, nil, nil, nil, nil)
+		got, err = s.UpdateLibrary(ctx, id, nil, nil, nil, nil, nil, nil)
 		if err != nil {
 			t.Fatalf("UpdateLibrary(nil): %v", err)
 		}
@@ -151,7 +153,7 @@ func TestLibraryStreamsEnabledRoundtrip(t *testing.T) {
 			t.Fatalf("UpdateLibrary(nil).StreamsEnabled = true, want false (nil = unchanged)")
 		}
 		on := true
-		got, err = s.UpdateLibrary(ctx, id, nil, nil, &on, nil, nil)
+		got, err = s.UpdateLibrary(ctx, id, nil, nil, &on, nil, nil, nil)
 		if err != nil {
 			t.Fatalf("UpdateLibrary(on): %v", err)
 		}
@@ -213,7 +215,7 @@ func TestLibraryNamingOptions(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CreateLibrary: %v", err)
 			}
-			got, err := s.UpdateLibrary(ctx, id, nil, nil, nil, &tc.groupStyle, &tc.elementName)
+			got, err := s.UpdateLibrary(ctx, id, nil, nil, nil, nil, &tc.groupStyle, &tc.elementName)
 			if err != nil {
 				t.Fatalf("UpdateLibrary(naming): %v", err)
 			}
@@ -247,11 +249,11 @@ func TestLibraryNamingOptions(t *testing.T) {
 			t.Fatalf("CreateLibrary: %v", err)
 		}
 		style, element := "по умолчанию", "эпизод"
-		if _, err := s.UpdateLibrary(ctx, id, nil, nil, nil, &style, &element); err != nil {
+		if _, err := s.UpdateLibrary(ctx, id, nil, nil, nil, nil, &style, &element); err != nil {
 			t.Fatalf("UpdateLibrary(set): %v", err)
 		}
 		// All-nil update: nothing changes (the partial-update contract).
-		got, err := s.UpdateLibrary(ctx, id, nil, nil, nil, nil, nil)
+		got, err := s.UpdateLibrary(ctx, id, nil, nil, nil, nil, nil, nil)
 		if err != nil {
 			t.Fatalf("UpdateLibrary(nil): %v", err)
 		}
@@ -447,4 +449,249 @@ func TestLibraryChain(t *testing.T) {
 			t.Fatalf("removed library = %v, want empty (orphan-tolerant read)", got)
 		}
 	})
+}
+
+// TestLibraryFolders covers the folder aggregation's depth law: depth 1 is
+// byte-identical to the pre-change literal ("" bucket for top-level files,
+// one entry per first-level prefix), depth N>1 groups by the first
+// min(N, slash-count) segments so a file shallower than the requested depth
+// groups under ALL its folder segments (never a singleton per file), and a
+// depth below 1 behaves as 1.
+func TestLibraryFolders(t *testing.T) {
+	ctx := context.Background()
+
+	// The multi-class fixture: two second-level classes, one loose
+	// first-level file, one top-level file.
+	seedVR := func(t *testing.T) (s *Store, libID int64) {
+		t.Helper()
+		s = openStore(t)
+		libID, err := s.CreateLibrary(ctx, "video", "/data/vr", "VR")
+		if err != nil {
+			t.Fatalf("CreateLibrary: %v", err)
+		}
+		put := func(p string) {
+			t.Helper()
+			if err := s.PutItem(ctx, Item{
+				ID: p, ModuleID: "video", LibraryID: libID, FileID: p,
+				RelativePath: p, MediaType: "video",
+				Document: json.RawMessage(`{}`), SchemaVersion: 1, Status: "ready",
+			}); err != nil {
+				t.Fatalf("PutItem %s: %v", p, err)
+			}
+		}
+		put("vr/japan-style/one.mp4")
+		put("vr/japan-style/two.mp4")
+		put("vr/euro/one.mp4")
+		put("vr/loose.mp4")
+		put("top.mp4")
+		return s, libID
+	}
+
+	assertFolders := func(t *testing.T, s *Store, libID int64, depth int, want []FolderCount) {
+		t.Helper()
+		got, err := s.LibraryFolders(ctx, libID, depth, access.System())
+		if err != nil {
+			t.Fatalf("LibraryFolders(depth=%d): %v", depth, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("LibraryFolders(depth=%d) = %+v, want %+v (path-ordered)", depth, got, want)
+		}
+	}
+
+	t.Run("depth_1_byte_identical_to_prechange_literal", func(t *testing.T) {
+		s, libID := seedVR(t)
+		assertFolders(t, s, libID, 1, []FolderCount{{Path: "", Items: 1}, {Path: "vr", Items: 4}})
+	})
+
+	t.Run("depth_2_groups_second_level", func(t *testing.T) {
+		s, libID := seedVR(t)
+		assertFolders(t, s, libID, 2, []FolderCount{
+			{Path: "", Items: 1},
+			{Path: "vr", Items: 1},
+			{Path: "vr/euro", Items: 1},
+			{Path: "vr/japan-style", Items: 2},
+		})
+	})
+
+	t.Run("depth_above_every_path_stops_at_the_files_folders", func(t *testing.T) {
+		s, libID := seedVR(t)
+		assertFolders(t, s, libID, 9, []FolderCount{
+			{Path: "", Items: 1},
+			{Path: "vr", Items: 1},
+			{Path: "vr/euro", Items: 1},
+			{Path: "vr/japan-style", Items: 2},
+		})
+	})
+
+	// The shallow-file rule in isolation: loose vr/*.mp4 files share the
+	// "vr" entry at depth 2 — never one singleton entry per file.
+	t.Run("shallow_file_groups_under_all_its_folders", func(t *testing.T) {
+		s := openStore(t)
+		libID, err := s.CreateLibrary(ctx, "video", "/data/vr-loose", "VR Loose")
+		if err != nil {
+			t.Fatalf("CreateLibrary: %v", err)
+		}
+		for _, p := range []string{"vr/a.mp4", "vr/b.mp4"} {
+			if err := s.PutItem(ctx, Item{
+				ID: p, ModuleID: "video", LibraryID: libID, FileID: p,
+				RelativePath: p, MediaType: "video",
+				Document: json.RawMessage(`{}`), SchemaVersion: 1, Status: "ready",
+			}); err != nil {
+				t.Fatalf("PutItem %s: %v", p, err)
+			}
+		}
+		assertFolders(t, s, libID, 2, []FolderCount{{Path: "vr", Items: 2}})
+	})
+
+	t.Run("depth_below_1_behaves_as_1", func(t *testing.T) {
+		s, libID := seedVR(t)
+		want := []FolderCount{{Path: "", Items: 1}, {Path: "vr", Items: 4}}
+		assertFolders(t, s, libID, 0, want)
+		assertFolders(t, s, libID, -3, want)
+	})
+}
+
+// librariesHaveRestricted reports whether the libraries table (as it stands in
+// s's database) carries the restricted column, reading back its declared
+// nullability and default — the PRAGMA read the migration guard itself uses.
+func librariesHaveRestricted(t *testing.T, s *Store) bool {
+	t.Helper()
+	rows, err := s.db.QueryContext(context.Background(), "PRAGMA table_info(libraries)")
+	if err != nil {
+		t.Fatalf("PRAGMA table_info(libraries): %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			ctype   string
+			notnull int
+			dflt    sql.NullString
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			t.Fatalf("scan table_info row: %v", err)
+		}
+		if name == "restricted" {
+			if notnull != 1 || dflt.String != "0" {
+				t.Fatalf("restricted column declared (notnull=%d, default=%q), want NOT NULL DEFAULT 0", notnull, dflt.String)
+			}
+			return true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("table_info rows: %v", err)
+	}
+	return false
+}
+
+// TestRestrictedColumnDualSite covers the restricted column's two-site
+// migration law: the fresh DDL carries it NOT NULL DEFAULT 0, and a
+// pre-flag database gains it at Open with every existing row reading 0 —
+// the guarded ALTER re-runs harmlessly (INV-idempotent-migration).
+func TestRestrictedColumnDualSite(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("fresh_ddl_carries_column", func(t *testing.T) {
+		s := openStore(t)
+		if !librariesHaveRestricted(t, s) {
+			t.Fatalf("fresh libraries table carries no restricted column")
+		}
+	})
+
+	t.Run("pre_flag_db_migrates_rows_to_zero", func(t *testing.T) {
+		dsn := filepath.Join(t.TempDir(), "legacy.db")
+		legacy, err := Open(ctx, dsn)
+		if err != nil {
+			t.Fatalf("Open legacy: %v", err)
+		}
+		for _, root := range []string{"/data/restricted-legacy-a", "/data/restricted-legacy-b"} {
+			if _, err := legacy.CreateLibrary(ctx, "tv", root, "Legacy"); err != nil {
+				t.Fatalf("CreateLibrary %s: %v", root, err)
+			}
+		}
+		if _, err := legacy.db.ExecContext(ctx, "ALTER TABLE libraries DROP COLUMN restricted"); err != nil {
+			t.Fatalf("drop restricted (simulate pre-flag DB): %v", err)
+		}
+		if err := legacy.Close(); err != nil {
+			t.Fatalf("Close legacy: %v", err)
+		}
+		reopened, err := Open(ctx, dsn)
+		if err != nil {
+			t.Fatalf("re-Open (additive migration): %v", err)
+		}
+		defer reopened.Close()
+		if !librariesHaveRestricted(t, reopened) {
+			t.Fatalf("migrated libraries table carries no restricted column")
+		}
+		libs, err := reopened.ListLibraries(ctx, access.System())
+		if err != nil {
+			t.Fatalf("ListLibraries after migration: %v", err)
+		}
+		if len(libs) != 2 {
+			t.Fatalf("ListLibraries after migration = %d rows, want 2", len(libs))
+		}
+		for _, l := range libs {
+			if l.Restricted {
+				t.Fatalf("migrated library %s Restricted = true, want false (column DEFAULT 0)", l.RootPath)
+			}
+		}
+		// Re-running Open on the ALREADY-migrated database must not error
+		// (the guarded ALTER no-ops).
+		again, err := Open(ctx, dsn)
+		if err != nil {
+			t.Fatalf("second re-Open (idempotent migration): %v", err)
+		}
+		if err := again.Close(); err != nil {
+			t.Fatalf("Close after second re-Open: %v", err)
+		}
+	})
+}
+
+// TestLibraryRestrictedRoundtrip covers the restricted flag's scan path:
+// a fresh library defaults to false, and a value set directly in the row
+// round-trips through BOTH readers (GetLibrary and ListLibraries) — the
+// column rides the SELECT lists and scans verbatim.
+func TestLibraryRestrictedRoundtrip(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+
+	id, err := s.CreateLibrary(ctx, "tv", "/data/restricted-roundtrip", "Roundtrip")
+	if err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	got, err := s.GetLibrary(ctx, id, access.System())
+	if err != nil {
+		t.Fatalf("GetLibrary: %v", err)
+	}
+	if got.Restricted {
+		t.Fatalf("GetLibrary.Restricted = true, want false (column DEFAULT 0)")
+	}
+
+	// Flip the flag at the row level: the store's read law is to scan and
+	// report whatever the column holds — nothing here parses or reinterprets it.
+	if _, err := s.db.ExecContext(ctx, "UPDATE libraries SET restricted = 1 WHERE id = ?", id); err != nil {
+		t.Fatalf("UPDATE restricted: %v", err)
+	}
+	got, err = s.GetLibrary(ctx, id, access.System())
+	if err != nil {
+		t.Fatalf("GetLibrary after flip: %v", err)
+	}
+	if !got.Restricted {
+		t.Fatalf("GetLibrary.Restricted = false, want true after row-level flip")
+	}
+	libs, err := s.ListLibraries(ctx, access.System())
+	if err != nil {
+		t.Fatalf("ListLibraries: %v", err)
+	}
+	var listed *Library
+	for i := range libs {
+		if libs[i].ID == id {
+			listed = &libs[i]
+		}
+	}
+	if listed == nil || !listed.Restricted {
+		t.Fatalf("ListLibraries restricted row = %+v, want the flipped library listed with Restricted true", listed)
+	}
 }

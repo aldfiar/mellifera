@@ -21,7 +21,10 @@ Results SHALL be visibility-conjunct to the calling viewer — hits in
 libraries outside the caller's visible set are never served, nor do they
 leak existence through names or counts — and served names SHALL mute
 through the caller's `ChainMutes` exactly as every other browse-group route
-mutes.
+mutes. The restricted floor composes at serve: a non-admin caller's visible
+set excludes restricted libraries, so hits living there are never served
+nor leak through names or counts — and the RAM index itself stays shared
+and full (its rebuild is System-scoped; the filtering lives at serve).
 
 #### Scenario: Cyrillic query matches across case and ё/е
 
@@ -54,6 +57,11 @@ mutes.
 
 - **WHEN** the query matches no composed or alternate name in scope
 - **THEN** the response is 200 with both groups empty — no 404, no error body
+
+#### Scenario: Hits in restricted libraries drop at serve
+
+- **WHEN** a non-admin caller queries a name whose only match lives in a restricted library
+- **THEN** the response carries no entry for it — identical to an invisible-library hit — while the admin token's same query returns it; the index behind the route stays shared and full
 
 ### Requirement: Composed-name matching tiers
 

@@ -25,7 +25,10 @@
 > tmdb-enrichment** (the two new routes + the aggregate's secret verdicts/
 > redaction only — the file's total-path reconciliation is a separately
 > seeded docs pass; the committed openapi carries 69 paths while §2's
-> narrative still lags); the per-feature records live in git history
+> narrative still lags); re-actualized 2026-12-02 for adult-gate-rebase
+> (the PATCH `restricted` floor + the visibility-explain surface — still
+> partial, the path-count reconciliation remains the seeded docs pass);
+> the per-feature records live in git history
 > and `openspec/changes/archive/`.
 
 ## 1. Surfaces and authentication
@@ -132,17 +135,55 @@ chain is the floor); an unknown or non-parser plugin id (serves neither
 closure; validation runs BEFORE any write, so a rejected body leaves the row
 and chain untouched. A nil `parsers` field changes nothing.
 
+Optional `restricted` (adult-gate-rebase): the per-library visibility floor.
+`true` marks the library restricted — an admin viewer sees it everywhere;
+every non-admin viewer (user or legacy device, in account and zero-user modes
+alike) gets the same unknown-`404`/empty answers as for a library that does
+not exist, and group grants do NOT lift the floor. An absent field stays
+unchanged; an explicit `false` clears it. Library responses carry the flag
+(`restricted` on the library DTO). Diagnostic:
+`GET /api/v1/admin/visibility-explain` reports `restricted_floor`.
+
 ### `GET /api/v1/libraries/{id}/summary` — items count + last update
 
 Constant-time aggregate (no row scan): `200 OK` with
 `{"library_id":1,"items":12,"updated_at":"2026-10-08T10:00:00Z"}` (`updated_at`
 is `""` for a library with no items); `404` for an unknown library.
 
-### `GET /api/v1/libraries/{id}/folders` — depth-1 folder prefixes
+### `GET /api/v1/libraries/{id}/folders` — folder prefixes
 
-`200 OK` with `{"folders":[{"path":"Season 1","items":8},{"path":"","items":3}]}`
+Optional `depth` query param (integer, default `1`; absent, non-integer, or
+negative ⇒ `1`; capped at `5`). `depth=1` returns
+`{"folders":[{"path":"Season 1","items":8},{"path":"","items":3}]}`
 — depth-1 subfolder prefixes path-sorted with item counts; top-level files
-report `path:""`; `404` for an unknown library.
+report `path:""`. `depth=N > 1` descends N levels via recursive CTE —
+shallow files group under their folder segment. `404` for an unknown library.
+
+### `GET /api/v1/libraries/{id}/facets` — a library's facet aggregates
+
+`200 OK` with `{"facets":[{"key":"genres","param":"genre","values":[{"value":"Action","count":12}]}]}`
+— only keys some document carries (honest absence), values sorted count desc
+then value asc. Without folder params this serves the prebuilt per-library
+aggregate. Two optional folder params, same semantics as on
+`GET /items`:
+
+- `path_prefix` (string) — restrict the counts to items whose `relative_path`
+  is under this folder (leading/trailing slashes trimmed, `.`/`..` segments
+  rejected).
+- `top_level` (boolean) — restrict counts to items with no subfolder;
+  mutually exclusive with `path_prefix`.
+
+A malformed combination (`path_prefix` + `top_level`, `.`/`..` or empty
+interior segments) is `400 bad_request` with the same messages as
+`/items`, parsed before the viewer check. With either param present the
+server re-aggregates over just that folder's items at serve time — counts
+consistent with the folder-filtered grid (a serve-time walk failure floors
+to empty facets, `200` not an error). The endpoint is `503 unavailable`
+when its facet closures are unwired. Viewer-scoped like the browse group:
+an invisible library is `404 not_found`. The SPA sends the folder params on
+movies libraries only (serials have no folder lane, photos no facet lane).
+(Facet *filters* on listings — the `param` names above as query params —
+filter `GET /items`; see the browse-scale notes.)
 
 ### `GET /api/v1/items?library={id}&status=&limit=&offset=` — list/filter items
 
@@ -463,6 +504,30 @@ serve-side (see the aggregate note below). Behavior:
 > handshake declarations keep today's row shape byte-identically. The
 > endpoint stays read-only. (This reference's per-route reconciliation of the
 > remaining admin/browse surfaces is a separately seeded docs pass.)
+
+### `GET /api/v1/admin/visibility-explain` — explain a user's visibility over a library (admin-only)
+
+The accounts spec's "silent-nothing antidote": `?user_id=&library_id=` (both
+required integers; missing/non-integer `400`, unknown user `404`) answers
+WHY the named user sees or does not see the named library, computed by the
+SAME `identity.ResolveViewer` a request from that user rides (one
+resolution, never a second derivation):
+
+```json
+{ "user_id": 2, "library_id": 7, "visible": false,
+  "granting_groups": [{"group_id": 3, "group_name": "adult", "position": 0}],
+  "restricted_floor": true, "visible_library_ids": [1, 2],
+  "chain_mutes": {} }
+```
+
+An unknown LIBRARY is NOT a `404` — it answers `visible:false` with empty
+facts exactly like an uncarried grant (the resolved intersection cannot
+distinguish a deleted row from an uncarried grant, and the explain mirrors
+the viewer's truth). The `restricted_floor` marker (adult-gate-rebase)
+separates the two invisible shapes: a granted-but-restricted library names
+its carrying groups AND sets `restricted_floor` (the floor hides the row
+without touching its grant rows); a truly uncarried or deleted library keeps
+the empty grant list and `restricted_floor:false`.
 
 ## 3. Error model
 

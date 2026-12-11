@@ -1,6 +1,6 @@
 # Project Structure
 
-<!-- wf:regen:stamp emitter=3 map_fp=composite:47f61ce5b737ed0c8fd134add6ac4a6649a54af5b8bf1cc1238cea6a89cca450 -->
+<!-- wf:regen:stamp emitter=3 map_fp=composite:a4588faf30b41a96b38ce2bc1dcb37a62027d5aee5efa2d7238969bbde0495e7 -->
 
 <!-- wf:regen:annotations -->
 # Mellifera — Project Structure
@@ -845,8 +845,9 @@ The viewer-shaped SPA shell on top of the admin/browse skeleton:
   superseded 2026-11-08: browse-scale rewrites Home onto the ONE
   `GET /home` rail call).
 - **Collections** (`pages/collections/Collection.tsx`): tv body (parsed chips
-  + raw filename + limit/offset paging), photos body (folder-chip client-side
-  filter + CSS-columns masonry with capture-date footers), serial body (the
+  + raw filename + limit/offset paging), photos body (depth-2 folder-chip lane
+  over server-side path_prefix/top_level picks, rendered in all four body
+  states + CSS-columns masonry with capture-date footers), serial body (the
   series grid + episode flow).
 - **Admin**: collections table (sticky header, edit overlay over
   `PATCH /libraries/{id}` — identity fields immutable), no plugin/enrich UI.
@@ -1592,7 +1593,7 @@ mellifera/
 │   ├── prior-art.md
 │   ├── project_structure.md
 │   └── ui-roadmap.md
-├── internal/            # 358 files
+├── internal/            # 360 files
 │   ├── access/        # 5 files
 │   │   ├── context.go
 │   │   ├── context_test.go
@@ -1775,7 +1776,7 @@ mellifera/
 │   │   ├── state_test.go
 │   │   ├── user.go
 │   │   └── users_test.go
-│   ├── itest/         # 57 files
+│   ├── itest/         # 59 files
 │   │   ├── externalstubbin/                        # 3 files
 │   │   │   ├── main.go
 │   │   │   ├── pluginsvc.go
@@ -1785,6 +1786,8 @@ mellifera/
 │   │   │       └── main.go
 │   │   ├── accounts_ac_matrix_test.go
 │   │   ├── accounts_joint_test.go
+│   │   ├── adult_gate_ac_matrix_test.go
+│   │   ├── dynamic_filters_joint_test.go
 │   │   ├── element_hermetic_e2e_test.go
 │   │   ├── element_parsers_test.go
 │   │   ├── eviction_joint_test.go
@@ -1977,8 +1980,8 @@ mellifera/
 │       │   └── openapi.yaml
 │       ├── dist/               # 3 files
 │       │   ├── assets/     # 2 files
-│       │   │   ├── index-NNOIqz9c.css
-│       │   │   └── index-iZhmwizc.js
+│       │   │   ├── index-BG5tHpS1.js
+│       │   │   └── index-CoiO5pv9.css
 │       │   └── index.html
 │       ├── apk.go
 │       ├── apk_test.go
@@ -2104,7 +2107,8 @@ mellifera/
 │               ├── scanner.pb.go
 │               ├── scanner.proto
 │               └── scanner_grpc.pb.go
-├── scripts/             # 2 files
+├── scripts/             # 3 files
+│   ├── deploy.sh
 │   ├── dev.sh
 │   └── tv_layout_probe.py
 ├── web/                 # 138 files
@@ -2292,7 +2296,7 @@ mellifera/
 
 ## Generated artifacts
 
-- `.tmp/.source_map.json` — source map (files=725; auto-built on miss/stale by `wf index` consumers)
+- `.tmp/.source_map.json` — source map (files=728; auto-built on miss/stale by `wf index` consumers)
 - `.tmp/.project_context.json` — ABSENT (placeholder; context-derived fields unset — run /analyze)
 
 ## File Counts
@@ -2356,7 +2360,7 @@ mellifera/
 | cmd/ | 39 |
 | cmd/mellifera/ | 39 |
 | docs/ | 12 |
-| internal/ | 358 |
+| internal/ | 360 |
 | internal/access/ | 5 |
 | internal/api/ | 91 |
 | internal/api/testdata/ | 3 |
@@ -2367,7 +2371,7 @@ mellifera/
 | internal/browse/ | 7 |
 | internal/enrich/ | 43 |
 | internal/identity/ | 13 |
-| internal/itest/ | 57 |
+| internal/itest/ | 59 |
 | internal/itest/externalstubbin/ | 3 |
 | internal/itest/testdata/ | 1 |
 | internal/itest/testdata/element-parser/ | 1 |
@@ -2415,7 +2419,7 @@ mellifera/
 | proto/mellifera/plugin/v1/ | 3 |
 | proto/mellifera/scanner/ | 3 |
 | proto/mellifera/scanner/v1/ | 3 |
-| scripts/ | 2 |
+| scripts/ | 3 |
 | web/ | 138 |
 | web/src/ | 126 |
 | web/src/components/ | 62 |

@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as apiModule from "@/lib/api";
-import type { ListItemsParams } from "@/lib/api";
+import type { FacetDTO, ListItemsParams } from "@/lib/api";
 import { setToken, TOKEN_KEY } from "@/lib/auth";
 import {
   artLru,
@@ -23,6 +23,7 @@ import {
   useItemMedia,
   useItems,
   useLibraries,
+  useLibraryFacets,
   usePairingWait,
   usePairings,
   useRevokeDevice,
@@ -564,5 +565,98 @@ describe("watch_defaults_wire_contract_golden", () => {
     expect(result.current.data?.auto_next_countdown_seconds).toBe(
       watchDefaultsGolden.auto_next_countdown_seconds,
     );
+  });
+});
+
+// The facets read's folder scoping: the folder
+// rides the request as the /items params verbatim (path_prefix for a named
+// folder, top_level=true for ""), the cache key folds the folder only when
+// non-null, and the scoped entries never clobber the library-wide one.
+// The transport seam is globalThis.fetch (the watch_defaults golden idiom):
+// getLibraryFacets is api.ts-internal, so an apiRequest namespace spy cannot
+// see through it.
+describe("useLibraryFacets — folder-scoped counts", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const GENRE: FacetDTO = {
+    key: "genres",
+    param: "genre",
+    values: [{ value: "drama", count: 2 }],
+  };
+
+  function fetchFacets() {
+    // A FRESH Response per call — a Response body is single-read, and a test
+    // that triggers two fetches would strand the second on a consumed body.
+    return vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() => Promise.resolve(jsonResponse({ facets: [GENRE] })));
+  }
+
+  function jsonResponse(body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  function firstUrl(spy: ReturnType<typeof fetchFacets>): string {
+    return String(spy.mock.calls[0]?.[0]);
+  }
+
+  it("a named folder requests path_prefix and folds it into a DISTINCT cache entry", async () => {
+    const spy = fetchFacets();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useLibraryFacets(1, "vr"), { wrapper: wrapper(client) });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(firstUrl(spy)).toBe("/api/v1/libraries/1/facets?path_prefix=vr");
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1, "vr"] })).toBeDefined();
+    // The library-wide entry is untouched — the scoped read never clobbers it.
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1] })).toBeUndefined();
+  });
+
+  it("the \"\" folder requests top_level=true under its own cache entry", async () => {
+    const spy = fetchFacets();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useLibraryFacets(1, ""), { wrapper: wrapper(client) });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(firstUrl(spy)).toBe("/api/v1/libraries/1/facets?top_level=true");
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1, ""] })).toBeDefined();
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1] })).toBeUndefined();
+  });
+
+  it("null rides nothing — the bare path keeps the plain two-element key (the All state)", async () => {
+    const spy = fetchFacets();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useLibraryFacets(1, null), { wrapper: wrapper(client) });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(firstUrl(spy)).toBe("/api/v1/libraries/1/facets");
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1] })).toBeDefined();
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1, ""] })).toBeUndefined();
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1, "vr"] })).toBeUndefined();
+  });
+
+  it("the All state and a folder state are DISTINCT entries on the SAME client", async () => {
+    const spy = fetchFacets();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const all = renderHook(() => useLibraryFacets(1), { wrapper: wrapper(client) });
+    await waitFor(() => expect(all.result.current.isSuccess).toBe(true));
+
+    const scoped = renderHook(() => useLibraryFacets(1, "vr"), { wrapper: wrapper(client) });
+    await waitFor(() => expect(scoped.result.current.isSuccess).toBe(true));
+
+    // Each state fetched its own read: two requests, two cache entries.
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(String(spy.mock.calls[0]?.[0])).toBe("/api/v1/libraries/1/facets");
+    expect(String(spy.mock.calls[1]?.[0])).toBe("/api/v1/libraries/1/facets?path_prefix=vr");
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1] })).toBeDefined();
+    expect(client.getQueryCache().find({ queryKey: ["facets", 1, "vr"] })).toBeDefined();
   });
 });

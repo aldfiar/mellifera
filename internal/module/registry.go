@@ -77,6 +77,14 @@ const upgradeSerialConfigV4SQL = `UPDATE modules
   SET config_json = ?, schema_version = 4, updated_at = ?
   WHERE id = 'serial' AND schema_version < 4`
 
+// upgradeSerialConfigV5SQL promotes the serial row from v4 to v5 (the explicit
+// filter_fields trio): the same guarded-UPDATE pattern, run AFTER the v4
+// upgrade so a pre-shikimori v1 row passes through the whole chain and lands
+// on v5.
+const upgradeSerialConfigV5SQL = `UPDATE modules
+  SET config_json = ?, schema_version = 5, updated_at = ?
+  WHERE id = 'serial' AND schema_version < 5`
+
 // listModulesSQL reads the enabled modules in id order so List is deterministic
 // without a Go-side sort (which would need an unallowed import).
 const listModulesSQL = `SELECT id, media_type, config_json, schema_version
@@ -219,14 +227,21 @@ const ModuleIDTV = "tv"
 // plugin-title-enrichment consumes as Go view inputs — the remaining display
 // keys and the per-binding display_fields (the footer render orders) stay
 // SPA-consumed config (element-pages D-1, AC-4: presentation declarations are
-// CONFIG, not code).
+// CONFIG, not code). The v5 seed declares the filter_fields trio explicitly —
+// genres→genre, kind→kind, status→status — behaviorally identical to the
+// implicit default, proving the declared path in production.
 
 const serialConfigJSON = `{
   "id": "serial",
-  "schema_version": 4,
+  "schema_version": 5,
   "display_name": {"ru": "Сериалы (каталоги)", "en": "Serial Libraries"},
   "media_type": "serial",
   "identity_fields": ["title", "season", "episode"],
+  "filter_fields": [
+    {"key": "genres", "param": "genre"},
+    {"key": "kind", "param": "kind"},
+    {"key": "status", "param": "status"}
+  ],
   "scanner": {
     "plugin_id": "serial-scanner",
     "capability_id": "default",
@@ -295,6 +310,18 @@ type Module struct {
 	LanguagePreference  []string                // display.language_preference: the display-language pick order — Go-consumed view input
 	Scanner             ScannerBinding          // scan-side capability slot
 	MetadataSources     []MetadataSourceBinding // enrichment chain, config order
+	FilterFields        []FilterField           // filter_fields declaration; nil ⇒ the implicit facet trio (a resolution law at the listing endpoints, never stored state)
+}
+
+// FilterField is one entry of a module's filter_fields declaration: the facet
+// key it serves and the query param name listings are filtered by. A
+// declaration REPLACES the implicit facet trio wholesale; absent/empty decodes
+// nil so stored config stays honest — the implicit default is never written
+// into a module row. Decode refuses a declaration that violates the facet law
+// (validateFilterFields), so a stored FilterFields slice is always usable.
+type FilterField struct {
+	Key   string
+	Param string
 }
 
 // ScannerBinding is the scanner capability slot a module binds: which plugin
@@ -356,7 +383,7 @@ func Open(ctx context.Context, s *store.Store) (*Registry, error) {
 	// — mirrors the tv seed shape). INSERT OR IGNORE keeps the tv/image rows
 	// byte-identical and Open safe to run repeatedly.
 	if _, err := db.ExecContext(ctx, seedModulesSQL,
-		"serial", "serial", serialConfigJSON, 4, 1, seedCreatedAt, seedCreatedAt,
+		"serial", "serial", serialConfigJSON, 5, 1, seedCreatedAt, seedCreatedAt,
 	); err != nil {
 		return nil, fmt.Errorf("module: seed serial: %w", err)
 	}
@@ -373,6 +400,11 @@ func Open(ctx context.Context, s *store.Store) (*Registry, error) {
 	// promotion.
 	if _, err := db.ExecContext(ctx, upgradeSerialConfigV4SQL, serialConfigJSON, seedCreatedAt); err != nil {
 		return nil, fmt.Errorf("module: upgrade serial v4: %w", err)
+	}
+	// v4→v5 promotion — the chain step after the v4 promotion: existing stores
+	// converge on the explicit filter_fields trio.
+	if _, err := db.ExecContext(ctx, upgradeSerialConfigV5SQL, serialConfigJSON, seedCreatedAt); err != nil {
+		return nil, fmt.Errorf("module: upgrade serial v5: %w", err)
 	}
 	// v2→v3 tv promotion — the two optional metadata sources, the same
 	// guarded-UPDATE mechanism as every promotion above: fresh installs already
@@ -1048,6 +1080,65 @@ func appendMetadataBinding(config []byte, binding MetadataSourceBinding, priorit
 	return nil, fmt.Errorf("walk config: no metadata_sources array")
 }
 
+// facetKeyVocabulary is the closed set of facet keys a filter_fields
+// declaration may name. An unknown key REJECTS at decode — never floored to a
+// subset — because a silently dropped key would make the declaration lie
+// about what the library serves.
+var facetKeyVocabulary = map[string]bool{
+	"genres": true, "kind": true, "status": true,
+	"cast": true, "studio": true, "aired_on": true,
+}
+
+// canonicalTrioParam pins the ONE param each implicit-trio key may carry when
+// re-declared: the trio's wire params are load-bearing for existing listing
+// endpoints, so a declaration may not rename them.
+var canonicalTrioParam = map[string]string{
+	"genres": "genre",
+	"kind":   "kind",
+	"status": "status",
+}
+
+// reservedFacetParams are query-param names already pinned to other endpoint
+// meanings (library scope, path sort, the /items enrichment-status
+// passthrough) — a filter_fields declaration may never claim them.
+var reservedFacetParams = map[string]bool{
+	"status": true, "library": true, "sort": true, "path": true,
+}
+
+// validateFilterFields refuses a filter_fields declaration that violates the
+// facet law: a key outside the facet-key vocabulary, a trio key mapped to a
+// non-canonical param, a NON-trio key claiming a reserved param, or the same
+// param named twice. The reservation's one exemption is the canonical-param
+// law: a trio key carrying its canonical param (genres→genre, kind→kind,
+// status→status) passes — the canonical params are the load-bearing implicit
+// wire names, so status stays claimable by its own trio key even though it is
+// in the reserved set; library/sort/path remain unconditionally reserved.
+// Decode-time, so stored config never carries a declaration the listings
+// cannot serve (the caller keeps the module's prior config on refusal).
+func validateFilterFields(moduleID string, fields []FilterField) error {
+	seen := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		if !facetKeyVocabulary[f.Key] {
+			return fmt.Errorf("module %q: filter_fields key %q: not a facet key", moduleID, f.Key)
+		}
+		canonical, isTrio := canonicalTrioParam[f.Key]
+		if isTrio && f.Param != canonical {
+			return fmt.Errorf("module %q: filter_fields key %q: param %q, want canonical %q", moduleID, f.Key, f.Param, canonical)
+		}
+		// The exemption is safe as !isTrio alone: the canonical check above
+		// already pinned every trio key's param to its canonical value, so a
+		// trio key reaching here carries exactly the load-bearing wire name.
+		if reservedFacetParams[f.Param] && !isTrio {
+			return fmt.Errorf("module %q: filter_fields param %q: reserved", moduleID, f.Param)
+		}
+		if seen[f.Param] {
+			return fmt.Errorf("module %q: filter_fields param %q: named twice", moduleID, f.Param)
+		}
+		seen[f.Param] = true
+	}
+	return nil
+}
+
 // parseModule decodes a config_json blob into a Module, extracting the scanner
 // slot, the ordered metadata_sources enrichment chain, and the presentation
 // declarations (identity_fields per module, display_fields per binding —
@@ -1061,6 +1152,13 @@ func appendMetadataBinding(config []byte, binding MetadataSourceBinding, priorit
 // display key (rating_source_priority, default_image_source) stays
 // SPA-consumed config.
 //
+// The optional module-level filter_fields declaration decodes verbatim into
+// Module.FilterFields under validateFilterFields' refusal law — no key
+// other than the trio may claim a reserved param; the trio's canonical
+// params are the load-bearing implicit wire names. Absent/empty decodes
+// nil — the implicit facet trio is a resolution law at the listing
+// endpoints, never stored state.
+//
 // The metadata_sources are modeled verbatim in CONFIG order: Enabled is carried
 // (not filtered) so the binding stays lossless; the enrich orchestrator
 // (internal/enrich) sorts/runs by Priority and skips disabled sources
@@ -1068,7 +1166,11 @@ func appendMetadataBinding(config []byte, binding MetadataSourceBinding, priorit
 func parseModule(id, mediaType string, schemaVersion int, configBytes []byte) (Module, error) {
 	var cfg struct {
 		IdentityFields []string `json:"identity_fields"`
-		Display        struct {
+		FilterFields   []struct {
+			Key   string `json:"key"`
+			Param string `json:"param"`
+		} `json:"filter_fields"`
+		Display struct {
 			ItemName            string   `json:"item_name"`
 			TitleSourcePriority []string `json:"title_source_priority"`
 			LanguagePreference  []string `json:"language_preference"`
@@ -1093,11 +1195,24 @@ func parseModule(id, mediaType string, schemaVersion int, configBytes []byte) (M
 	if err := json.Unmarshal(configBytes, &cfg); err != nil {
 		return Module{}, fmt.Errorf("module %q: parse config_json: %w", id, err)
 	}
+	// Refuse before anything is built: a violating declaration must error the
+	// decode, never reach Module (a persisted config is always decodable).
+	var filterFields []FilterField
+	if len(cfg.FilterFields) > 0 {
+		filterFields = make([]FilterField, len(cfg.FilterFields))
+		for i, f := range cfg.FilterFields {
+			filterFields[i] = FilterField{Key: f.Key, Param: f.Param}
+		}
+		if err := validateFilterFields(id, filterFields); err != nil {
+			return Module{}, err
+		}
+	}
 	m := Module{
 		ID:                  id,
 		MediaType:           mediaType,
 		SchemaVersion:       schemaVersion,
 		IdentityFields:      cfg.IdentityFields,
+		FilterFields:        filterFields,
 		ItemName:            cfg.Display.ItemName,
 		TitleSourcePriority: cfg.Display.TitleSourcePriority,
 		LanguagePreference:  cfg.Display.LanguagePreference,

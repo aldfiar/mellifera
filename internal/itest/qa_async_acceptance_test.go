@@ -65,8 +65,10 @@ var qasyncTVFixtures = []qasyncExpect{
 }
 
 // qasyncCorrupt is the zero-byte fixture driving the AC-6 unprobeable soft-fail. It
-// has no SxxExx token, so tv-parser skips it and it stays 'pending' (no source
-// succeeds -> never enriched -> never settles -> remains pending).
+// has no SxxExx token, so tv-parser skips it. At scan-return it is still 'pending'
+// (no source has run); post-drain it settles 'ready' — its chain-derived
+// frame-grabber work is terminal-unsuccessful, and the settlement law lands
+// terminal-unsuccessful items at ready.
 const qasyncCorrupt = "broken-qa.mkv"
 
 // TestQA_AsyncAcceptance re-derives AC-1/AC-async/AC-lease/AC-ledger/AC-states
@@ -100,7 +102,8 @@ func TestQA_AsyncAcceptance(t *testing.T) {
 	}
 
 	// AC-async: scan returned WITHOUT awaiting enrichment. >=1 item is still pending
-	// immediately after the response (the corrupt fixture stays pending; non-flaky).
+	// immediately after the response (the corrupt fixture is still pending at
+	// scan-return — it settles ready only post-drain; non-flaky).
 	if pending := len(asyncItemsByStatus(t, client, baseURL, qasyncToken, libID, "pending")); pending < 1 {
 		t.Fatalf("AC-async: 0 pending items right after scan — scan blocked on enrichment")
 	}
@@ -281,7 +284,8 @@ func qasyncAssertParseTVSplit(t *testing.T, byRel map[string]itemDTO) {
 
 // qasyncAssertSoftFail asserts AC-6 (the corrupt file still yields an item with an
 // EMPTY ffprobe — unprobeable soft-fail) plus the lease observable: the corrupt
-// item stayed pending (no source succeeded) and no item has duplicate _stages.
+// item settles ready with no successful source (terminal-unsuccessful still
+// settles, truthfully) and no item has duplicate _stages.
 func qasyncAssertSoftFail(t *testing.T, byRel map[string]itemDTO) {
 	t.Helper()
 	it, ok := byRel[qasyncCorrupt]
@@ -291,11 +295,12 @@ func qasyncAssertSoftFail(t *testing.T, byRel map[string]itemDTO) {
 	if fp := parseAsyncDoc(t, it.Document).Ffprobe; len(fp) != 0 {
 		t.Errorf("AC-6: %q ffprobe = %d bytes, want empty (unprobeable soft-fail)", qasyncCorrupt, len(fp))
 	}
-	// AC-lease observable: the corrupt item settles at parsed — its chain-derived
-	// frame-grabber work soft-fails (no probe data to match) and the written trail
-	// advances it past pending (v2 tv seed; previously it stayed pending).
-	if it.Status != "parsed" {
-		t.Errorf("AC-lease: %q status = %q, want parsed (chain-derived frame-grabber soft-fail)", qasyncCorrupt, it.Status)
+	// AC-lease observable: the corrupt item settles at ready — its chain-derived
+	// frame-grabber work soft-fails (no probe data to match), every source ends
+	// terminal, and the settlement law lands terminal-unsuccessful items at ready
+	// (truthfully, with the empty-probe document still on the item).
+	if it.Status != "ready" {
+		t.Errorf("AC-lease: %q status = %q, want ready (terminal-unsuccessful items settle ready)", qasyncCorrupt, it.Status)
 	}
 	for _, want := range qasyncTVFixtures {
 		item, present := byRel[want.rel]
@@ -317,29 +322,31 @@ func qasyncAssertSoftFail(t *testing.T, byRel map[string]itemDTO) {
 }
 
 // qasyncAssertStates asserts AC-states over HTTP via the unchanged ?status=
-// passthrough: post-drain, ?status=ready returns exactly the two TV items and
-// ?status=pending returns the corrupt fixture.
+// passthrough: post-drain, ?status=ready returns the two TV items PLUS the
+// corrupt fixture (terminal-unsuccessful settles ready), and nothing stays
+// pending or parsed.
 func qasyncAssertStates(t *testing.T, c *http.Client, baseURL string, libID int64) {
 	t.Helper()
 	ready := asyncItemsByStatus(t, c, baseURL, qasyncToken, libID, "ready")
-	if len(ready) != len(qasyncTVFixtures) {
-		t.Fatalf("AC-states: ?status=ready returned %d items, want %d; got %v", len(ready), len(qasyncTVFixtures), asyncPaths(ready))
+	if len(ready) != len(qasyncTVFixtures)+1 {
+		t.Fatalf("AC-states: ?status=ready returned %d items, want %d (TV fixtures + the corrupt fixture's terminal settlement); got %v", len(ready), len(qasyncTVFixtures)+1, asyncPaths(ready))
 	}
-	// Post-drain nothing stays pending; the corrupt fixture settles at parsed
-	// via its chain-derived frame-grabber soft-fail (v2 tv seed).
+	// Post-drain nothing stays pending; the corrupt fixture settles at ready
+	// via its chain-derived frame-grabber soft-fail (terminal-unsuccessful
+	// settlement law).
 	pending := asyncItemsByStatus(t, c, baseURL, qasyncToken, libID, "pending")
 	if len(pending) != 0 {
 		t.Errorf("AC-states: ?status=pending returned %d items post-drain; want 0 (all chain sources terminal), got %v", len(pending), asyncPaths(pending))
 	}
-	parsed := asyncItemsByStatus(t, c, baseURL, qasyncToken, libID, "parsed")
+	settled := asyncItemsByStatus(t, c, baseURL, qasyncToken, libID, "ready")
 	foundCorrupt := false
-	for _, it := range parsed {
+	for _, it := range settled {
 		if it.RelativePath == qasyncCorrupt {
 			foundCorrupt = true
 		}
 	}
 	if !foundCorrupt {
-		t.Errorf("AC-states: %q not under ?status=parsed post-drain (chain-derived frame-grabber soft-fail must settle it at parsed), got %v", qasyncCorrupt, asyncPaths(parsed))
+		t.Errorf("AC-states: %q not under ?status=ready post-drain (terminal-unsuccessful items settle ready), got %v", qasyncCorrupt, asyncPaths(settled))
 	}
 }
 

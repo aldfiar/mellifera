@@ -113,8 +113,8 @@ import { PROFILE_QUERY_KEY } from "@/components/Profile";
 //   ["library-scan", id]    — POST /api/v1/libraries/{id}/scan result
 //   ["items", params]       — GET /api/v1/items (params = ListItemsParams, so
 //                             limit/offset/status key pages independently)
-//   ["facets", id]          — GET /api/v1/libraries/{id}/facets (browse-scale
-//                             5.2; staleTime Infinity — once per view, and
+//   ["facets", id]          — GET /api/v1/libraries/{id}/facets
+//                             (staleTime Infinity — once per view, and
 //                             the key carries no filter state, so chip
 //                             toggles never refetch it)
 
@@ -130,7 +130,6 @@ export const queryClient = new QueryClient({
 });
 
 // useLibraries — GET /api/v1/libraries. Returns the {items} shape verbatim.
-// AC-2.
 export function useLibraries(): UseQueryResult<LibrariesResponse> {
   return useQuery({
     queryKey: ["libraries"],
@@ -139,7 +138,7 @@ export function useLibraries(): UseQueryResult<LibrariesResponse> {
 }
 
 // useCreateLibrary — POST /api/v1/libraries. On success invalidates the
-// ["libraries"] list so the new row re-fetches (AC-2). Non-idempotent →
+// ["libraries"] list so the new row re-fetches. Non-idempotent →
 // retry:0 (INV-no-mutation-retry).
 export function useCreateLibrary(): UseMutationResult<
   LibraryDTO,
@@ -165,7 +164,7 @@ export function useCreateLibrary(): UseMutationResult<
 // useScanLibrary — POST /api/v1/libraries/{id}/scan returning ScanResponse.
 // Non-idempotent → retry:0 (INV-no-mutation-retry). A scan does not change the
 // library row, so ["libraries"] is NOT invalidated here; T09 renders the scan
-// result from the mutation's data. AC-3.
+// result from the mutation's data.
 export function useScanLibrary(): UseMutationResult<
   ScanResponse,
   ApiError,
@@ -266,17 +265,20 @@ export function useLibrarySummary(id: number): UseQueryResult<LibrarySummary> {
 }
 
 // useLibraryFolders — GET /api/v1/libraries/{id}/folders via getLibraryFolders
-// (web-ui-phase-3 group 5). Keyed ["library-folders", id]: one cache entry per
-// library, mirroring the summary hook's per-library keying. Wire shape
-// mirrored verbatim (libraryFoldersResponse — depth-1 prefixes path-sorted;
-// top-level files report path ""). `enabled` guards a not-yet-parsed route id
-// (NaN) like useLibrarySummary.
+// (web-ui-phase-3 group 5). Keyed ["library-folders", id, depth ?? 1]: one
+// cache entry per library AND depth — a depth-1 consumer never reads a
+// depth-2 body (the depth fold in the key is the cache-collision guard;
+// prefix-keyed invalidations, e.g. the delete mutation's removal, match every
+// depth). Wire shape mirrored verbatim (libraryFoldersResponse — prefixes
+// path-sorted; top-level files report path ""). `enabled` guards a
+// not-yet-parsed route id (NaN) like useLibrarySummary.
 export function useLibraryFolders(
   id: number,
+  depth?: number,
 ): UseQueryResult<LibraryFoldersResponse> {
   return useQuery({
-    queryKey: ["library-folders", id],
-    queryFn: () => getLibraryFolders(id),
+    queryKey: ["library-folders", id, depth ?? 1],
+    queryFn: () => getLibraryFolders(id, depth),
     enabled: Number.isFinite(id),
   });
 }
@@ -310,7 +312,7 @@ export function useProgressList(): UseQueryResult<ProgressListResponse> {
   });
 }
 
-// useHome — GET /api/v1/home via getHome (browse-scale D5/D7). Keyed ["home"]:
+// useHome — GET /api/v1/home via getHome. Keyed ["home"]:
 // the ONE server-composed continue rail the home surface renders from — the
 // 1+N fan-out (the /progress listing + per-item documents + per-series
 // episode lists) is gone; the surface derives nothing from the rows. The
@@ -370,18 +372,22 @@ export function useItems(
 // comes back whole (no limit/offset on the wire) — no pagination state here.
 // `enabled` guards a not-yet-parsed route id (NaN) like useLibrarySummary.
 //
-// filters (browse-scale 5.2, the serial grid's facet chips): genre/kind/status
-// ride the query — each SELECTED filter joins the key as its own element so
-// combinations cache independently; an ALL-UNSELECTED selection keeps the
-// plain two-element key, so every existing consumer of the shared unfiltered
-// cache (the episode flow's header, the watch page's InfoColumn/AutoNext —
-// all unfiltered reads) stays on the same entry byte-for-byte.
+// filters (the serial grid's facet chips): the
+// param-keyed FacetSelection record rides the query — each SELECTED entry
+// joins the key as its own (param, value) pair in stable param order so
+// combinations cache independently; an EMPTY selection keeps the plain
+// two-element key, so every existing consumer of the shared unfiltered cache
+// (the episode flow's header, the watch page's InfoColumn/AutoNext — all
+// unfiltered reads) stays on the same entry byte-for-byte.
 export function useSeries(
   libraryId: number,
   filters: FacetSelection = {},
 ): UseQueryResult<SeriesListResponse> {
-  const facetKey = [filters.genre ?? "", filters.kind ?? "", filters.status ?? ""];
-  const filtered = facetKey.some((v) => v !== "");
+  const facetKey = Object.entries(filters)
+    .filter(([, v]) => v !== "")
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .flat();
+  const filtered = facetKey.length > 0;
   return useQuery({
     queryKey: ["series", libraryId, ...(filtered ? facetKey : [])],
     queryFn: () => getSeries(libraryId, filters),
@@ -390,10 +396,16 @@ export function useSeries(
 }
 
 // useLibraryFacets — GET /api/v1/libraries/{id}/facets via getLibraryFacets
-// (browse-scale 5.2, the grids' FacetChips feed). Keyed ["facets", libraryId]:
+// (the grids' FacetChips feed). Keyed ["facets", libraryId]:
 // one cache entry per library, carrying NO filter state — a chip toggle
 // changes the LISTING's key, never this one, so the aggregates are fetched
 // exactly once per view and never re-fetched behind the filter clicks.
+// `folder` (the folder-scoped counts) folds into the key only when non-null —
+// null/undefined keeps the plain two-element key (the useSeries
+// empty-selection idiom), so every library-wide consumer stays on the same
+// cache entry byte-for-byte; "" and a named path are DISTINCT entries (a
+// scoped read must never clobber the library-wide one). Prefix-keyed
+// invalidations on ["facets", id] match every folder entry with it.
 // staleTime: Infinity makes that hold across remounts within the session too:
 // the aggregates only move on a scan/enrichment landing (the index's ≤60 s
 // reconcile), chip counts are browsing aids, and the honest-stale posture
@@ -402,10 +414,12 @@ export function useSeries(
 // chrome never blocks the grid.
 export function useLibraryFacets(
   libraryId: number,
+  folder?: string | null,
 ): UseQueryResult<FacetsResponse> {
+  const scoped = folder !== null && folder !== undefined;
   return useQuery({
-    queryKey: ["facets", libraryId],
-    queryFn: () => getLibraryFacets(libraryId),
+    queryKey: ["facets", libraryId, ...(scoped ? [folder] : [])],
+    queryFn: () => getLibraryFacets(libraryId, folder),
     enabled: Number.isFinite(libraryId),
     staleTime: Infinity,
   });

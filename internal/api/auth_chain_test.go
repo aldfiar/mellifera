@@ -181,12 +181,12 @@ func TestAuthChainDevices(t *testing.T) {
 	})
 
 	t.Run("unbound_device_sees_all", func(t *testing.T) {
-		// Today's posture, unchanged: a device credential with user_id NULL
-		// keeps the explicit see-all (LegacyDevice), even under a LIVE
-		// accounts deployment.
+		// A device credential with user_id NULL resolves the LIVE
+		// non-restricted set — with both libraries open that is everything,
+		// byte-identical to the pre-floor see-all on this server.
 		ids := listedLibraryIDs(t, doRequest(t, h, http.MethodGet, "/api/v1/libraries", "", unboundToken))
 		if !ids[granted] || !ids[hidden] {
-			t.Fatalf("unbound device library list = %v, want see-all (both {%d, %d})", ids, granted, hidden)
+			t.Fatalf("unbound device library list = %v, want both open libraries {%d, %d}", ids, granted, hidden)
 		}
 	})
 

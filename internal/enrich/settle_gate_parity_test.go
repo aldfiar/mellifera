@@ -207,3 +207,99 @@ func TestSettleGateParity(t *testing.T) {
 		}
 	})
 }
+
+// TestSettleTerminalUnsuccessfulSettlesReady pins the zero-success settlement
+// reachability (fix-enrich-settlement): a chain whose every queueable source
+// ends terminal-but-unsuccessful must still settle to ready — ready's B1
+// definition ("all queueable sources terminal") covers it, and the old settle
+// gate (statusEnriched only) left such chains frozen at pending or lying at
+// parsed. All three variants were red-proven on the unfixed law.
+func TestSettleTerminalUnsuccessfulSettlesReady(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name       string
+		applies    bool
+		noData     bool
+		failN      int
+		cfg        QueueConfig
+		wantLedger string // "" = no ledger rows; else the status both rows carry
+	}{
+		{
+			// Both sources skip (applies=false): skipped stages, no ledger —
+			// attemptedNoWork makes them terminal and the row must not sit
+			// at pending forever (re-dispatch churn every sweep).
+			name:       "skip_only_settles_ready",
+			applies:    false,
+			wantLedger: "",
+		},
+		{
+			// Both sources run clean but produce no metadata: no_data ledger
+			// cooldown is terminal, and the row must not keep a parsed status
+			// that claims work is done when ready is the truthful end state.
+			name:       "no_data_only_settles_ready",
+			applies:    true,
+			noData:     true,
+			wantLedger: ledgerNoData,
+		},
+		{
+			// Both sources fail until terminal-exhausted in one pass (1ms
+			// backoff): the exhausted ledger cooldown is terminal and settles
+			// the row in the same pass.
+			name:       "exhausted_only_settles_ready",
+			applies:    true,
+			failN:      10, // always fails; MaxAttempts (default 3) exhausts first
+			cfg:        QueueConfig{Backoff: time.Millisecond},
+			wantLedger: ledgerExhausted,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, reg := queueTestStore(t)
+			libID, err := s.CreateLibrary(ctx, "tv", filepath.Join(t.TempDir(), "lib"), "TV")
+			if err != nil {
+				t.Fatalf("CreateLibrary: %v", err)
+			}
+			putItem(t, s, "i_"+tc.name[:2], libID, statusPending, baseDoc("Show/S01E01.mkv"))
+			q := NewQueue(Deps{Store: s, Modules: reg}, tc.cfg)
+			q.resolve = mapResolver{
+				"tv-parser": &retrySource{id: "tv-parser", applies: tc.applies, noData: tc.noData, failN: tc.failN},
+				"tmdb":      &retrySource{id: "tmdb", applies: tc.applies, noData: tc.noData, failN: tc.failN},
+			}.resolver()
+
+			q.workItem(ctx, "i_"+tc.name[:2])
+
+			it, err := s.GetItem(ctx, "i_"+tc.name[:2], access.System())
+			if err != nil {
+				t.Fatalf("GetItem: %v", err)
+			}
+			if it.Status != statusReady {
+				t.Fatalf("status = %q, want ready (terminal-unsuccessful chain must settle)", it.Status)
+			}
+			rows, err := s.ListFailures(ctx)
+			if err != nil {
+				t.Fatalf("ListFailures: %v", err)
+			}
+			if tc.wantLedger == "" {
+				if len(rows) != 0 {
+					t.Fatalf("skip-only chain wrote ledger rows, want none: %v", rows)
+				}
+				return
+			}
+			seen := map[string]bool{}
+			for _, r := range rows {
+				if r.ItemID != "i_"+tc.name[:2] {
+					continue
+				}
+				if r.Status != tc.wantLedger {
+					t.Fatalf("ledger row (%s, %s) status = %q, want %q", r.ItemID, r.PluginID, r.Status, tc.wantLedger)
+				}
+				seen[r.PluginID] = true
+			}
+			for _, pid := range []string{"tv-parser", "tmdb"} {
+				if !seen[pid] {
+					t.Fatalf("no %s ledger row for the terminal-unsuccessful source; rows=%v", tc.wantLedger, rows)
+				}
+			}
+		})
+	}
+}

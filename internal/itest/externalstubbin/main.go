@@ -7,7 +7,8 @@
 // beside the capability — whose Handshake declares the required option
 // base_url and whose Match/BuildRequest/Convert/Merge chain answers over the
 // wire like plugins/tmdb's wiring. It exists only for
-// internal/itest/optional_plugin_joint_test.go (built there with the shared
+// internal/itest/optional_plugin_joint_test.go and
+// internal/itest/dynamic_filters_joint_test.go (built there with the shared
 // buildBinary helper) and never ships.
 package main
 

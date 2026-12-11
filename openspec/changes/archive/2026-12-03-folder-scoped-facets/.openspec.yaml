@@ -1,0 +1,4 @@
+schema: lite
+created: 2026-12-02
+goal: Picking a subfolder chip re-scopes the filter chips and counts to that
+  subfolder

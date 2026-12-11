@@ -241,9 +241,10 @@ func seriesOwnsItem(sr store.Series, itemPath string) bool {
 }
 
 // artworkFor resolves the `artwork` field for a page of rows (artwork D3):
-// override → first non-placeholder chain poster → — items only, via the lazy
-// series read — the owning series' first non-placeholder chain poster →
-// absent. TWO batched reads price the page — ONE ListArtOverrides for the
+// override → first non-placeholder chain poster → own thumbnail (items: the
+// frame-grabber grab floors under a poster-less chain) → — items only, via
+// the lazy series read — the owning series' first non-placeholder chain
+// poster → absent. TWO batched reads price the page — ONE ListArtOverrides for the
 // stored selections, ONE Staged pass over the resolved winner URLs — never
 // per-row probes. The series leg is lazy (D4): seriesOf is consulted ONCE,
 // only when at least one item row resolved absent, and the inherited URL
@@ -296,6 +297,16 @@ func (a *app) artworkFor(ctx context.Context, kind string, rows []artRow, n nami
 			if p := usablePosters(n, doc, mutes); len(p) > 0 {
 				remote = p[0].url
 			}
+		}
+		// The own-thumbnail floor (the card law: poster → thumbnail): an ITEM
+		// whose chain carries no usable poster still previews its own
+		// frame-grabber grab — the client-side thumb variant URL, the same
+		// leg the "thumb" override pins (the variant route is items-only;
+		// series rows keep the poster/inherit legs). Own data beats
+		// inherited: the row leaves the absent bucket here, before the
+		// series fallback reads.
+		if kind == artKindItem && final == "" && remote == "" && thumbFact(doc) != "" {
+			final = itemThumbPath(row.id)
 		}
 		switch {
 		case final != "":

@@ -5,6 +5,7 @@ package module
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 )
 
@@ -86,6 +87,118 @@ func TestParseModule_MetadataSources(t *testing.T) {
 				t.Fatalf("parseModule: %v", err)
 			}
 			tc.check(t, m)
+		})
+	}
+}
+
+// TestParseModuleFilterFields covers the filter_fields decode law: a valid
+// declaration decodes verbatim into Module.FilterFields; absent and empty both
+// decode nil (the implicit facet trio is a resolution law at the listing
+// endpoints, never stored state); every refusal class — an unknown facet key,
+// a non-trio key claiming a reserved param, a duplicated param, a trio key
+// with a non-canonical param — errors parseModule. The trio's canonical
+// params are the load-bearing implicit wire names: {key:"status",
+// param:"status"} passes the reservation (the canonical-param exemption),
+// while a non-trio key claiming "status" still refuses.
+func TestParseModuleFilterFields(t *testing.T) {
+	seed := `{"scanner":{"plugin_id":"base-scanner","capability_id":"default","options":{}}`
+	cases := []struct {
+		name    string
+		config  string
+		want    []FilterField
+		wantErr string // non-empty: parseModule must error containing this
+	}{
+		{
+			name: "valid_declaration_decodes_verbatim",
+			config: seed + `,"filter_fields":[` +
+				`{"key":"cast","param":"cast"},` +
+				`{"key":"studio","param":"studio"},` +
+				`{"key":"genres","param":"genre"},` +
+				`{"key":"kind","param":"kind"},` +
+				`{"key":"aired_on","param":"aired"}]}`,
+			want: []FilterField{
+				{Key: "cast", Param: "cast"},
+				{Key: "studio", Param: "studio"},
+				{Key: "genres", Param: "genre"},
+				{Key: "kind", Param: "kind"},
+				{Key: "aired_on", Param: "aired"},
+			},
+		},
+		{
+			name:   "absent_decodes_nil",
+			config: seed + `}`,
+		},
+		{
+			name:   "empty_decodes_nil",
+			config: seed + `,"filter_fields":[]}`,
+		},
+		{
+			name:    "unknown_key_refuses",
+			config:  seed + `,"filter_fields":[{"key":"country","param":"country"}]}`,
+			wantErr: "not a facet key",
+		},
+		{
+			name:    "reserved_param_refuses",
+			config:  seed + `,"filter_fields":[{"key":"studio","param":"library"}]}`,
+			wantErr: "reserved",
+		},
+		{
+			name:    "reserved_status_param_refuses",
+			config:  seed + `,"filter_fields":[{"key":"studio","param":"status"}]}`,
+			wantErr: "reserved",
+		},
+		{
+			name:   "trio_status_canonical_param_passes",
+			config: seed + `,"filter_fields":[{"key":"status","param":"status"}]}`,
+			want:   []FilterField{{Key: "status", Param: "status"}},
+		},
+		{
+			name:    "duplicate_param_refuses",
+			config:  seed + `,"filter_fields":[{"key":"cast","param":"cast"},{"key":"studio","param":"cast"}]}`,
+			wantErr: "named twice",
+		},
+		{
+			name:    "trio_genres_non_canonical_param_refuses",
+			config:  seed + `,"filter_fields":[{"key":"genres","param":"genres"}]}`,
+			wantErr: "want canonical \"genre\"",
+		},
+		{
+			name:    "trio_kind_non_canonical_param_refuses",
+			config:  seed + `,"filter_fields":[{"key":"kind","param":"film"}]}`,
+			wantErr: "want canonical \"kind\"",
+		},
+		{
+			name:    "trio_status_non_canonical_param_refuses",
+			config:  seed + `,"filter_fields":[{"key":"status","param":"watched"}]}`,
+			wantErr: "want canonical \"status\"",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := parseModule("tv", "tv", 1, []byte(tc.config))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("parseModule err = %v, want containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseModule: %v", err)
+			}
+			if tc.want == nil {
+				if m.FilterFields != nil {
+					t.Fatalf("FilterFields = %+v, want nil", m.FilterFields)
+				}
+				return
+			}
+			if len(m.FilterFields) != len(tc.want) {
+				t.Fatalf("FilterFields len = %d, want %d: %+v", len(m.FilterFields), len(tc.want), m.FilterFields)
+			}
+			for i, w := range tc.want {
+				if m.FilterFields[i] != w {
+					t.Errorf("FilterFields[%d] = %+v, want %+v", i, m.FilterFields[i], w)
+				}
+			}
 		})
 	}
 }

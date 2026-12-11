@@ -66,8 +66,8 @@ func previewFixture(t *testing.T) (http.Handler, *store.Store, int64, map[string
 			`"sources":{"shikimori":{"title":"Кобра"}}}`)}); err != nil {
 		t.Fatalf("seed item: %v", err)
 	}
-	// An item with no floor under the walk at all: the after pass answers ""
-	// honestly and carries no_data.
+	// An item with no floor above the file segment: the after pass answers
+	// the relative path's last segment honestly and carries no_data.
 	if err := st.PutItem(ctx, store.Item{ID: "itm_bare", ModuleID: "serial", LibraryID: lib,
 		FileID: "f2", RelativePath: "Cobra/s01e02.mkv", MediaType: "video", Status: "ready",
 		Document: json.RawMessage(`{"sources":{"shikimori":{"title":"Кобра"}}}`)}); err != nil {
@@ -174,8 +174,8 @@ func TestSourcePreview(t *testing.T) {
 		if got := after["itm_view"]; got.Name != "Old View Name" {
 			t.Fatalf("after[itm_view] = %q, want the _view.title floor", got.Name)
 		}
-		if got := after["itm_bare"]; got.Name != "" {
-			t.Fatalf("after[itm_bare] = %q, want the honest empty floor", got.Name)
+		if got := after["itm_bare"]; got.Name != "s01e02.mkv" {
+			t.Fatalf("after[itm_bare] = %q, want the file-segment floor", got.Name)
 		}
 
 		// no_data: rows with no other title source carry it in the after

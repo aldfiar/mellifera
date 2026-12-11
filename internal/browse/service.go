@@ -77,6 +77,13 @@ type Deps struct {
 	// walk). buildFacets runs it per series document at rebuild time.
 	Resolver func(libraryID string, raw json.RawMessage) map[string]any
 
+	// FacetKeys reads one library's declared facet keys, in declared
+	// order — the cmd-side resolution of the library's module
+	// filter_fields declaration. Nil — or answering nothing — floors to
+	// the implicit trio (genres/kind/status), the posture that keeps the
+	// never-wired wiring counting exactly today's facets.
+	FacetKeys func(libraryID string) []string
+
 	// FacetDocs reads one library's raw series documents — the targeted
 	// facet recompute after a reconcile walk touches that library (an
 	// enrichment merge changes facts as well as names). Nil for a library
@@ -119,7 +126,7 @@ func (s *Service) Build() {
 		entries, docs, wm = s.deps.Corpus()
 	}
 	ix := NewSearchIndex(entries)
-	facets := buildFacets(s.deps.Resolver, docs)
+	facets := buildFacets(s.deps.Resolver, s.deps.FacetKeys, docs)
 	e := Epoch{}
 	if s.deps.Epoch != nil {
 		e = s.deps.Epoch()
@@ -193,7 +200,7 @@ func (s *Service) Reconcile() {
 			libs[e.LibraryID] = true
 		}
 		for lib := range libs {
-			reFacets[lib] = countLibraryFacets(s.deps.Resolver, lib, s.deps.FacetDocs(lib))
+			reFacets[lib] = CountFacets(s.deps.Resolver, declaredFacetKeys(s.deps.FacetKeys, lib), lib, s.deps.FacetDocs(lib))
 		}
 	}
 	merged := make(map[string][]Facet, len(facets)+len(reFacets))

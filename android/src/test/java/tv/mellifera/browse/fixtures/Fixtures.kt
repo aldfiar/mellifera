@@ -100,12 +100,13 @@ fun photoItemsBody(): String = """
 /**
  * The serial body's served facet aggregates (internal/api/facets.go
  * facetsResponse — layout-parity 10.1's wire): counted values verbatim, the
- * closure's serving order untouched.
+ * closure's serving order untouched, and each key's served query param —
+ * the name its chips ride onto /series.
  */
 fun facetsBody(): String = """
     {"facets":[
-      {"key":"genre","values":[{"value":"Комедия","count":12},{"value":"Драма","count":7}]},
-      {"key":"status","values":[{"value":"ongoing","count":3}]}
+      {"key":"genre","param":"genre","values":[{"value":"Комедия","count":12},{"value":"Драма","count":7}]},
+      {"key":"status","param":"status","values":[{"value":"ongoing","count":3}]}
     ]}
 """.trimIndent()
 

@@ -27,16 +27,23 @@ const (
 	anchorKey      = "ext-source-a_id"
 	resolvedIDsKey = "resolved_ids"
 	stubCode       = "QA-777"
+
+	// adultModuleType is the media type of the QA fixture module the
+	// dynamic-filters joint seeds its library under. Core is media-type-
+	// agnostic; the type only gates this stub's Match beside tv.
+	adultModuleType = "adult"
 )
 
 // stubSource is the server-side MetadataSource capability: stateless between
 // RPCs (every output a pure function of the request — arch §0.2). Match
-// applies on tv rows that carry no ext-source-a anchor yet; BuildRequest
-// shapes the fetch whose upstream origin rides the base_url option through
-// the core-side substitution seam; Convert maps a row whose code matches to
-// the namespace plus the resolved anchor; Merge writes ONLY
-// sources.<plugin_id> (arch §3.3). Search is contract-present via the SDK's
-// unsupported base — the joint never drives it.
+// applies an existing anchor FIRST (the shikimori law: identifiers.<id> wins
+// over any shape — the anchored re-derive the library-refresh re-enrichment
+// drives), else on tv/adult rows; BuildRequest shapes the fetch whose
+// upstream origin rides the base_url option through the core-side
+// substitution seam; Convert maps a row whose code matches to the namespace
+// plus the resolved anchor; Merge writes ONLY sources.<plugin_id> (arch
+// §3.3). Search is contract-present via the SDK's unsupported base — the
+// joints never drive it.
 type stubSource struct {
 	sdk.UnsupportedSearch
 }
@@ -45,22 +52,31 @@ type stubSource struct {
 // core's MetadataSourcePlugin client dispenses against.
 var _ sdk.MetadataSource = (*stubSource)(nil)
 
-// Match: applies=true for a tv row without an existing ext-source-a anchor
-// (the derivation predicate already guarantees the namespace is absent; the
-// anchor check is the stub's own idempotence half). The query carries the
-// stub's fixed code — the canned upstream row is keyed on it.
+// Match: an existing ext-source-a anchor (surfaced by the core as
+// existing_ids) applies with the anchored query — an explicit re-derive of an
+// already-anchored row re-fetches THAT row, never the canned candidate.
+// Without an anchor, applies=true for a tv/adult row (the derivation
+// predicate already guarantees the namespace is absent). The fresh query
+// carries the stub's fixed code — the canned upstream row is keyed on it.
 func (stubSource) Match(_ context.Context, req *metadatav1.MatchRequest) (*metadatav1.MatchResult, error) {
-	if _, anchored := req.GetExistingIds().GetFields()[anchorKey]; anchored {
-		return &metadatav1.MatchResult{Applies: false, Reason: "ext-source-a anchor already present"}, nil
+	if anchor, anchored := req.GetExistingIds().GetFields()[anchorKey]; anchored {
+		if code := anchor.GetStringValue(); code != "" {
+			return &metadatav1.MatchResult{
+				Applies:    true,
+				Query:      toStruct(map[string]any{codeKey: code}),
+				Confidence: 1.0,
+				Reason:     "qa stub: anchored re-derive",
+			}, nil
+		}
 	}
-	if req.GetModuleType() != "tv" {
-		return &metadatav1.MatchResult{Applies: false, Reason: "stub serves tv rows only"}, nil
+	if mt := req.GetModuleType(); mt != "tv" && mt != adultModuleType {
+		return &metadatav1.MatchResult{Applies: false, Reason: "stub serves tv and adult rows only"}, nil
 	}
 	return &metadatav1.MatchResult{
 		Applies:    true,
 		Query:      toStruct(map[string]any{codeKey: stubCode}),
 		Confidence: 0.9,
-		Reason:     "qa stub: tv row without an anchor",
+		Reason:     "qa stub: row without an anchor",
 	}, nil
 }
 
@@ -94,13 +110,26 @@ type stubEnvelope struct {
 	Videos []stubVideo `json:"videos"`
 }
 
-// stubVideo is one envelope row: the code-keyed identity plus the three
-// namespace fields the mini mapping carries.
+// stubActor is one cast entry of an envelope row: the [{name}] shape the
+// convention's cast block carries.
+type stubActor struct {
+	Name string `json:"name"`
+}
+
+// stubVideo is one envelope row: the code-keyed identity plus the namespace
+// fields the mini mapping carries. The synopsis triple (title/description/
+// date) is the original canned shape; the parser-shaped fields (studio,
+// cast, genres, parsed_from) ride presence-gated — a row without them (the
+// optional-site joint's) yields a namespace without them.
 type stubVideo struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Date        string `json:"date"`
+	ID          string      `json:"id"`
+	Title       string      `json:"title"`
+	Description string      `json:"description"`
+	Date        string      `json:"date"`
+	Studio      string      `json:"studio"`
+	Cast        []stubActor `json:"cast"`
+	Genres      []string    `json:"genres"`
+	ParsedFrom  string      `json:"parsed_from"`
 }
 
 // Convert maps the envelope row whose id equals the query code to the
@@ -117,20 +146,39 @@ func (stubSource) Convert(_ context.Context, req *metadatav1.ConvertRequest) (*m
 		if v.ID != code {
 			continue
 		}
-		return &metadatav1.ConvertResult{
-			Metadata: toStruct(map[string]any{
-				"title":       v.Title,
-				"description": v.Description,
-				"date":        v.Date,
-				// A PLAIN map, never a *Struct: structpb's NewValue switch has
-				// no *Struct case (invalid type), so a nested Struct would
-				// error NewStruct — and nil the whole metadata (the no_data
-				// trap this fixture once fell into).
-				resolvedIDsKey: map[string]any{
-					anchorKey: v.ID,
-				},
-			}),
-		}, nil
+		ns := map[string]any{
+			"title":       v.Title,
+			"description": v.Description,
+			"date":        v.Date,
+			// A PLAIN map, never a *Struct: structpb's NewValue switch has
+			// no *Struct case (invalid type), so a nested Struct would
+			// error NewStruct — and nil the whole metadata (the no_data
+			// trap this fixture once fell into).
+			resolvedIDsKey: map[string]any{
+				anchorKey: v.ID,
+			},
+		}
+		if v.Studio != "" {
+			ns["studio"] = v.Studio
+		}
+		if len(v.Cast) > 0 {
+			cast := make([]any, 0, len(v.Cast))
+			for _, a := range v.Cast {
+				cast = append(cast, map[string]any{"name": a.Name})
+			}
+			ns["cast"] = cast
+		}
+		if len(v.Genres) > 0 {
+			genres := make([]any, 0, len(v.Genres))
+			for _, g := range v.Genres {
+				genres = append(genres, g)
+			}
+			ns["genres"] = genres
+		}
+		if v.ParsedFrom != "" {
+			ns["parsed_from"] = v.ParsedFrom
+		}
+		return &metadatav1.ConvertResult{Metadata: toStruct(ns)}, nil
 	}
 	return nil, fmt.Errorf("no envelope row for code %s", code)
 }

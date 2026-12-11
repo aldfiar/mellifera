@@ -974,9 +974,14 @@ private fun FacetChipsRow(
     onToggle: (String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The blank-param absence law: a facet whose served param is blank
+    // contributes NO chips — there is no query name a pick of it could
+    // ride onto /series, so rendering one would promise a filter the wire
+    // cannot carry. The walk below indexes the chipped facets only.
+    val chipped = state.facets.filter { it.param.isNotEmpty() }
     // The flat chip index across the lane (served order, facet-major) —
     // the cursor report's index space.
-    val rowOffsets = state.facets.runningFold(0) { acc, facet -> acc + facet.values.size }
+    val rowOffsets = chipped.runningFold(0) { acc, facet -> acc + facet.values.size }
     val chipTotal = rowOffsets.lastOrNull() ?: 0
     // The lane-local landing cursor: the walk's law state, deliberately
     // separate from the folder-sized shared cursor (the KDoc).
@@ -1002,12 +1007,12 @@ private fun FacetChipsRow(
             count = chipTotal,
             key = { flat ->
                 val facetIndex = rowOffsets.indexOfLast { it <= flat }
-                val facet = state.facets[facetIndex]
+                val facet = chipped[facetIndex]
                 "${facet.key}:${facet.values[flat - rowOffsets[facetIndex]].value}"
             },
         ) { flat ->
             val facetIndex = rowOffsets.indexOfLast { it <= flat }
-            val facet = state.facets[facetIndex]
+            val facet = chipped[facetIndex]
             val value = facet.values[flat - rowOffsets[facetIndex]]
             val requester = remember { FocusRequester() }
             LaunchedEffect(laneCursor) {
@@ -1016,8 +1021,13 @@ private fun FacetChipsRow(
             FolderChip(
                 label = value.value,
                 count = value.count.toLong(),
-                active = state.facetSelection[facet.key] == value.value,
-                onClick = { onToggle(facet.key, value.value) },
+                // The served-param law: the active check and the toggle read
+                // the SERVED param — the same name loadSerialGrid puts on
+                // the /series query — never the facet key (a key the
+                // listings do not filter by would pick a chip that never
+                // reaches the wire).
+                active = state.facetSelection[facet.param] == value.value,
+                onClick = { onToggle(facet.param, value.value) },
                 onFocused = {
                     laneCursor = flat
                     onFocused(flat)
