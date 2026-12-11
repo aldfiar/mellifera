@@ -378,7 +378,7 @@ func (q *Queue) drainShared(ctx context.Context) {
 // dispatch routes one taken task to its lane's driver.
 func (q *Queue) dispatch(ctx context.Context, t laneTask) {
 	if t.streams {
-		q.workStreams(ctx, t.rowID)
+		q.workStreams(ctx, t.rowID, t.force)
 		return
 	}
 	q.workItem(ctx, t.rowID)
@@ -706,14 +706,21 @@ func (q *Queue) itemExtras(ctx context.Context, itemID string) []string {
 }
 
 // workItem is the per-row worker driver: claim the row's lease, drive its
-// pending queueable sources serially, advance the lifecycle, and persist. Soft-
-// fail: a source failure / unavailable / namespace violation is recorded and the
+// pending queueable sources serially, advance the lifecycle, and persist. A
+// row whose lease is already held is dropped before any of that, the
+// dispatch's send-time pending count reversed at the drop — a drop never
+// moves Stats off baseline.
+// Soft-fail: a source failure / unavailable / namespace violation is recorded and the
 // row advances to its furthest-valid state; only ctx.Done() hard-aborts (-> failed).
 // Serialize-within-row: the lease blocks any second worker for this row (S4) —
 // a series and its episodes never serialize against each other (distinct ids).
 func (q *Queue) workItem(ctx context.Context, rowID string) {
 	if !q.leases.acquire(rowID, "queue", q.cfg.LeaseTTL) {
-		return // live lease held -> another worker owns this row
+		// Live lease held -> another worker owns this row. The drop is the
+		// one return before the pending decrement below, so it reverses the
+		// send-time increment itself — the counter never leaks.
+		q.statPending.Add(-1)
+		return
 	}
 	defer q.leases.release(rowID)
 	done := make(chan struct{})
@@ -862,12 +869,14 @@ func (q *Queue) putSeries(ctx context.Context, sr store.Series, status string, d
 	q.storeWrite(func() error { return q.deps.Store.PutSeries(ctx, sr) })
 }
 
-// storeWrite serializes store writes. SQLite (modernc.org/sqlite) is opened by
-// store.Open with WAL but no busy_timeout (default 0), so concurrent writers fail
-// immediately with "database is locked" and a write would silently drop; the
-// queue owns write serialization so a worker's terminal/advance write is durable.
-// WAL lets reads stay concurrent with the single writer. A busy_timeout pragma
-// in store.Open would be the more general fix — deferred to the store's scope.
+// storeWrite serializes the queue's own store writes into durability order —
+// a worker's terminal/advance write lands before the next depends on it. It is
+// NOT a lock-contention guard: store.Open already sets a 5s busy_timeout
+// pool-wide via the DSN, so the immediate-fail "database is locked" family is
+// dead. SQLITE_BUSY can still surface past that budget (a longer write hold,
+// a WAL snapshot conflict); when it does, the scan's skip-on-error keeps one
+// dropped write from re-scanning the world — this mutex was the ordering fix,
+// the pragma was the latency fix. WAL lets reads stay concurrent with writes.
 func (q *Queue) storeWrite(fn func() error) {
 	q.writeMu.Lock()
 	defer q.writeMu.Unlock()

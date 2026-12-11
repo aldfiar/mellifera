@@ -393,7 +393,7 @@ func pmaQueue(t *testing.T, w *pbWorld, media *stream.Service, extra func()) *en
 
 // pmaServer boots a real api+web router over the world with the mirrored
 // descriptor and play closures (decision lines included). enqueue is the play
-// verb's EnqueuePack seam.
+// verb's EnqueuePackUrgentRepack seam.
 func pmaServer(t *testing.T, w *pbWorld, enqueue func(string) error) string {
 	t.Helper()
 	apiH := api.New(api.Deps{
@@ -769,7 +769,7 @@ func TestPackManifestAudioJoint(t *testing.T) {
 
 	// The plain production queue (legs a, c, d ride it) and the router.
 	qMain := pmaQueue(t, w, w.media, nil)
-	enqueueMain := w.pbEnqueue(qMain)
+	enqueueMain := w.pbEnqueueUrgentRepack(qMain)
 	baseURL := pmaServer(t, w, enqueueMain)
 
 	// Seed the rendition item (legs a/d): MKV + a real audio sidecar fact.
@@ -940,7 +940,7 @@ func TestPackManifestAudioJoint(t *testing.T) {
 		gate := pmaNewTailGate(t, gateDir, realFFmpeg)
 		blocked := pmaBlockedService(w, filepath.Join(gateDir, "ffmpeg-block-tail.sh"))
 		qB := pmaQueue(t, w, blocked, nil)
-		enqueueB := w.pbEnqueue(qB)
+		enqueueB := w.pbEnqueueUrgentRepack(qB)
 		// The descriptor rides the FIRST server (its Describe/serve reads the
 		// shared root; the blocked service only gates PACKING).
 		pmaSeedItem(t, w, libID, "pma_b", "Movie B.mkv", mkvB, pmaH264Facts(), "",
@@ -1140,7 +1140,7 @@ func TestPackManifestAudioJoint(t *testing.T) {
 		blocked := pmaBlockedService(w, filepath.Join(gateDir, "ffmpeg-block-tail.sh"))
 		var packCalls int64
 		qE := pmaQueue(t, w, blocked, func() { atomic.AddInt64(&packCalls, 1) })
-		enqueueE := w.pbEnqueue(qE)
+		enqueueE := w.pbEnqueueUrgentRepack(qE)
 		playBase := pmaServer(t, w, enqueueE)
 
 		pmaSeedItem(t, w, libID, "pma_e", "Movie E.mkv", mkvE, pmaH264Facts(), "",

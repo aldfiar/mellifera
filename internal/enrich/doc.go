@@ -29,10 +29,18 @@
 // # The streams lane (packaged-playback D-10)
 //
 // Packaging jobs ride the SAME queue as metadata sources as a dedicated lane
-// keyed `__streams__` (streams.go, its own file): EnqueuePack buffers a lane
-// task, a worker routes it to the lane driver, and the driver runs the
+// keyed `__streams__` (streams.go, its own file): the EnqueuePack* family
+// buffers a lane task — EnqueuePack / EnqueuePackUrgent are the ABSORBING
+// entries (a duplicate front of a complete/partial item is dropped at drain
+// time, no second build), EnqueuePackRepack / EnqueuePackUrgentRepack the
+// EXPLICIT-repack entries (the forced task skips the absorption: the
+// integrity sweep, the descriptor's lazy re-heal, and the play verb's
+// legacy-repack paths serve complete + stale-master items BY DESIGN) — a
+// worker routes it to the lane driver, and the driver runs the
 // Deps.PackItem seam — wired flat in cmd/mellifera to the stream package, so
-// enrich never imports stream (Interface 2). The lane holds the item's lease
+// enrich never imports stream (Interface 2). A dispatch whose item's lease is
+// already held is dropped at the driver, its pending count reversed with it
+// (Stats stays balanced over the drop path). The lane holds the item's lease
 // for the run and RENEWS it while a long pack proceeds; it persists by
 // replacing ONLY the document's `streams` namespace through its own path
 // (fresh row reload immediately before the writeMu-guarded write); a terminal

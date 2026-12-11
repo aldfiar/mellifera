@@ -18,9 +18,10 @@ import (
 
 // TestPlayUsesUrgentLane is the acceptance test for the play-priority wiring
 // (eviction 3.2, design D4): the play closures ride the PREFERRED lane —
-// packOnPlay and retryFailedPack enqueue through EnqueuePackUrgent (the
-// composition's newPlayClosure wiring) — while the sweep's dispatch seam
-// stays the plain EnqueuePack. A real enrich.Queue with its single worker
+// packOnPlay and retryFailedPack enqueue through EnqueuePackUrgentRepack
+// (the composition's newPlayClosure wiring, exactly what main.go passes) —
+// while the sweep's frontier dispatch seam stays the absorbing EnqueuePack.
+// A real enrich.Queue with its single worker
 // pinned inside PackItem holds the state: the shared buffer saturates with
 // background packs and the preferred lane stays free, so a play-initiated
 // pack is accepted (queued=true, the 202 shape) while a sweep-initiated one
@@ -119,9 +120,9 @@ func TestPlayUsesUrgentLane(t *testing.T) {
 	}
 
 	// The composition wiring itself: the Deps.Play closure (newPlayClosure
-	// over EnqueuePackUrgent, exactly what main.go passes) enqueues through
-	// the same preferred lane for both pack decisions.
-	play := newPlayClosure(st, q.EnqueuePackUrgent, false, nil)
+	// over EnqueuePackUrgentRepack, exactly what main.go passes) enqueues
+	// through the same preferred lane for both pack decisions.
+	play := newPlayClosure(st, q.EnqueuePackUrgentRepack, false, nil)
 	if queued, err := play(ctx, "it_play", false, nil); !queued || err != nil {
 		t.Fatalf("play(pack-on-play) = (%v, %v), want (true, nil)", queued, err)
 	}

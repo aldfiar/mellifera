@@ -181,10 +181,24 @@ func (w *pbWorld) pbNewQueue(t *testing.T, packFn func(ctx context.Context, item
 	return q
 }
 
-// pbEnqueue is the streams lane's real enqueue entry (the seam the frontier
-// sweep and the play verb both execute through).
+// pbEnqueue is the streams lane's absorbing enqueue entry — the seam main.go's
+// frontier sweep executes through. pbEnqueueRepack and pbEnqueueUrgentRepack
+// are the forced siblings main.go hands sweepIntegrity, the descriptor
+// closure, and the play closure: they bypass the drain-time absorption of
+// complete/partial stream states.
 func (w *pbWorld) pbEnqueue(q *enrich.Queue) func(itemID string) error {
 	return func(itemID string) error { return q.EnqueuePack(itemID) }
+}
+
+// pbEnqueueRepack mirrors main.go's EnqueuePackRepack seam.
+func (w *pbWorld) pbEnqueueRepack(q *enrich.Queue) func(itemID string) error {
+	return func(itemID string) error { return q.EnqueuePackRepack(itemID) }
+}
+
+// pbEnqueueUrgentRepack mirrors main.go's EnqueuePackUrgentRepack seam (the
+// play closure's forced dispatch on the urgent lane).
+func (w *pbWorld) pbEnqueueUrgentRepack(q *enrich.Queue) func(itemID string) error {
+	return func(itemID string) error { return q.EnqueuePackUrgentRepack(itemID) }
 }
 
 // pbSweep mirrors cmd/mellifera sweepFrontier's snapshot assembly: libraries →

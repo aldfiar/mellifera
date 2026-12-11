@@ -216,8 +216,10 @@ func TestEvictionSuppressionPlayJoint(t *testing.T) {
 	// Fill the shared buffer until the drop-on-full refusal answers, prove
 	// the sweep's plain seam is honestly refused in that state, then POST
 	// /play: the re-arm clears the mark, the pack decision enqueues through
-	// EnqueuePackUrgent (accepted — the preferred lane had room), and the
-	// fresh build publishes ahead of the buffered background work.
+	// EnqueuePackUrgentRepack — the seam main.go hands newPlayClosure, the
+	// mirror eviction_shell_test.go pins (accepted — the preferred lane had
+	// room), and the fresh build publishes ahead of the buffered background
+	// work.
 	packMu.Lock()
 	packStarted = nil
 	packMu.Unlock()
@@ -248,7 +250,7 @@ func TestEvictionSuppressionPlayJoint(t *testing.T) {
 	if err := q.EnqueuePack("ev-sweep-probe"); err == nil {
 		t.Fatal("the sweep's plain enqueue was accepted while saturated — want the drop-on-full refusal")
 	}
-	play := evPlayClosure(w.st, q.EnqueuePackUrgent, sup)
+	play := evPlayClosure(w.st, q.EnqueuePackUrgentRepack, sup) // the forced mirror — main.go's seam, per evPlayClosure's contract
 	srv := httptest.NewServer(api.New(api.Deps{AdminToken: w.token, Store: w.st, Play: play}))
 	t.Cleanup(srv.Close)
 	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/items/"+epID+"/play", bytes.NewBufferString(`{"retry":false}`))

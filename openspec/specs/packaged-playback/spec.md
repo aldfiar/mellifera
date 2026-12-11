@@ -462,7 +462,15 @@ whose stored packaging state is complete but whose published build fails
 integrity validation — a playlist-referenced file missing at its resolved
 path, or a complete playlist omitting published segments — SHALL be treated
 as not packaged: the sweep re-enqueues it for repackaging into a fresh build
-directory.
+directory. A background front that drains after the item's publish SHALL be
+absorbed at the pack lane itself: a plain background dispatch of an item
+whose stored packaging state is already complete or partial runs no second
+build — the lane re-reads the published state at drain time and skips the
+duplicate. The EXPLICIT repack dispatches — the integrity re-enqueue, the
+lazy legacy-layout repack (that requirement), and the play-priority seam —
+SHALL dispatch through the lane's repack seams that bypass this absorption,
+since each enqueues a complete-state item by design; the absorption governs
+the plain background seams only.
 
 The frontier's working set — the frontier-position item of every gated,
 not-fully-watched serial — SHALL be BOUNDED, because an unbounded pin set on
@@ -529,6 +537,11 @@ requirement).
 - **WHEN** the joint harness packages an episode through the real pack lane, corrupts its published complete build (a deleted tail segment file and a playlist truncated to its last window), and the integrity snapshot drives the repack judge into the real packaging enqueue
 - **THEN** the descriptor answers the direct floor while the build is corrupt, and after the repack lands the fresh build directory satisfies the complete-build contract and the descriptor answers hls again
 
+#### Scenario: A duplicate front of a published item runs no second build
+
+- **WHEN** a background front for an item enqueues while its build is in flight or just after its publish lands, and the task drains after the lease releases with the stored packaging state complete
+- **THEN** the pack lane absorbs the duplicate — the item's build dispatches exactly once and no second build directory is produced — while the explicit repack seams (the integrity re-enqueue, the lazy legacy-layout repack, the play-priority seam) still re-package the complete-state items they enqueue
+
 ### Requirement: Budget-capped artifacts
 
 Stored packaging artifacts SHALL live under a storage budget (default 32 GB,
@@ -577,19 +590,22 @@ undone by a re-pack on the next tick.
 A re-scan whose identity-bearing base (parsed + ffprobe) is unchanged SHALL
 carry the item's packaged state forward unchanged — the artifact stays
 playable and is not re-packaged; a re-scan whose base changed SHALL drop the
-packaged state so the changed media repackages under the frontier.
+packaged state so the changed media repackages under the frontier. A re-scan
+whose prior-state read FAILS — any store read error other than a genuine
+no-row — SHALL NOT collapse the file into a first-scan re-identification:
+the file is skipped with a soft warning and the stored document, packaged
+state and every derived namespace included, survives untouched; only a
+genuine no-row may start a first scan.
 
 #### Scenario: Unchanged re-scan keeps playback, changed re-scan drops it
 
 - **WHEN** a library is re-scanned once with an item's file untouched and once after the file's media changed
 - **THEN** the untouched item keeps its packaged state with its artifact still playable, while the changed item's packaged state is dropped for repackaging
 
-<!-- wf:probe id=80a987cfa7028716 -->
-```bash
-set -e
-go test ./internal/scan -run TestRescanCarryForward
-```
-<!-- /wf:probe -->
+#### Scenario: A store read error skips the file instead of re-identifying
+
+- **WHEN** a re-scan's prior-state read of a published item fails with a real store error — never a genuine no-row
+- **THEN** the scan records a soft warning and skips the file, the stored document keeps its packaged state and derived namespaces, and the item is neither re-identified nor swept into a repack
 
 ### Requirement: Packaged playback round trip
 

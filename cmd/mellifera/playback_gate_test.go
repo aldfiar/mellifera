@@ -456,7 +456,9 @@ func TestPlayLazyRepack(t *testing.T) {
 // player from the descriptor's play_url) — runs the SAME stale-build
 // decision as the play verb. A stale build (state complete + a build nonce,
 // a rule version older than pack.MasterRuleVersion) enqueues exactly ONE
-// repack through the ordinary EnqueuePack seam while the GET still ANSWERS
+// repack through the forced EnqueuePackRepack seam — legacy builds are
+// complete BY DESIGN, so the drain-time absorption must not eat the
+// re-front — while the GET still ANSWERS
 // the current old build; a repeated GET while the repack runs is
 // lease-absorbed, never re-enqueued per request; a current (version-carrying)
 // build never enqueues; a gate-closed stale item logs ONE "legacy repack
@@ -487,7 +489,8 @@ func TestDescriptorLazyRepack(t *testing.T) {
 	mediaSvc := &stream.Service{Root: t.TempDir(), Secret: []byte("descriptor-repack-test-secret")}
 
 	// enqueue mirrors the real seam's contract: the closure enqueues
-	// unconditionally into EnqueuePack, and the lane's per-item lease absorbs
+	// unconditionally into EnqueuePackRepack (the forced seam main.go passes),
+	// and the lane's per-item lease absorbs
 	// the repeats — a held item's re-enqueue is dropped here exactly as the
 	// lease drops a task whose item's run is pending or running.
 	var enqueued []string

@@ -565,14 +565,20 @@ func main() {
 		// Playback descriptor (D-7): pure delegation over the stream Service's
 		// Describe + a fresh media token (INV2 — api never imports stream);
 		// the decision log (tv-playback-unblock D8) rides the same closure.
+		// The lazy re-heal's seam is the EXPLICIT-repack entry — the legacy
+		// builds it re-fronts are complete BY DESIGN and must bypass the
+		// drain-time absorption.
 		Playback: func(ctx context.Context, itemID string) (api.Playback, error) {
-			return playbackDescriptor(ctx, st, mediaSvc, enrichQueue.EnqueuePack, cfg.optInCodecs, itemID)
+			return playbackDescriptor(ctx, st, mediaSvc, enrichQueue.EnqueuePackRepack, cfg.optInCodecs, itemID)
 		},
-		// Play verb (D-7 — the ONLY playback mutation): retry rides the
-		// PREFERRED lane (eviction D4: EnqueuePackUrgent; background dispatch
-		// keeps the plain EnqueuePack); carries the eviction re-arm (eviction
-		// D3 — see newPlayClosure).
-		Play: newPlayClosure(st, enrichQueue.EnqueuePackUrgent, cfg.optInCodecs, suppress),
+		// Play verb (D-7 — the ONLY playback mutation): both packs ride the
+		// PREFERRED lane (eviction D4) through the EXPLICIT-repack entry —
+		// packOnPlay's none-state and retryFailedPack's failed-state items
+		// are never absorbed either way, and newPlayClosure's legacy-repack
+		// leg serves complete + stale-master items BY DESIGN; background
+		// dispatch keeps the absorbing EnqueuePack. Carries the eviction
+		// re-arm (eviction D3 — see newPlayClosure).
+		Play: newPlayClosure(st, enrichQueue.EnqueuePackUrgentRepack, cfg.optInCodecs, suppress),
 		// Watch-event seam, fanned out (continue-nextup-media D-1..D-4 +
 		// recommendation-sorting D4): leg 1 the debounced thumbnail re-grab;
 		// leg 2 the watch detector (idempotent watched_items insert at ≥ 90%)
@@ -722,7 +728,7 @@ func main() {
 	// Packaged-playback orchestrator (D-8/D-9/D4): the watch-driven frontier +
 	// budget eviction + integrity sweep — the janitor's streams task; the
 	// budget knob is GiB (0 = off).
-	sweep := newSweep(st, cfg.streamsRoot, mediaSvc.ValidateBuild, enrichQueue.EnqueuePack, int64(cfg.orchBudgetGB)<<30, cfg.optInCodecs, suppress, serveIdx)
+	sweep := newSweep(st, cfg.streamsRoot, mediaSvc.ValidateBuild, enrichQueue.EnqueuePack, enrichQueue.EnqueuePackRepack, int64(cfg.orchBudgetGB)<<30, cfg.optInCodecs, suppress, serveIdx)
 	// artSettle is the registry's art task: ONE settle+GC pass per tick;
 	// errors logged, never fatal — best-effort background work like the sweep.
 	artSettle := func(ctx context.Context) {

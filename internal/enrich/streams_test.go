@@ -95,7 +95,7 @@ func TestStreamsLane(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{Playlist: "/media/i_pack_ok/ab12cd34/index.m3u8", Nonce: "ab12cd34"}, nil)}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_ok")
+		q.workStreams(ctx, "i_pack_ok", false)
 
 		st := streamsState(t, s, "i_pack_ok", "complete", time.Second)
 		if st["playlist"] != "/media/i_pack_ok/ab12cd34/index.m3u8" || st["nonce"] != "ab12cd34" {
@@ -145,7 +145,7 @@ func TestStreamsLane(t *testing.T) {
 			Nonce:    "ab12cd34",
 			Codecs:   []string{"avc1.640029", "mp4a.40.2"},
 		}, nil)}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_cdc")
+		q.workStreams(ctx, "i_pack_cdc", false)
 
 		st := streamsState(t, s, "i_pack_cdc", "complete", time.Second)
 		got, ok := st["codecs"].([]any)
@@ -169,7 +169,7 @@ func TestStreamsLane(t *testing.T) {
 			Nonce:    "ab12cd34",
 			Layout:   "rendition",
 		}, nil)}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_layout")
+		q.workStreams(ctx, "i_pack_layout", false)
 
 		st := streamsState(t, s, "i_pack_layout", "complete", time.Second)
 		if st["layout"] != "rendition" {
@@ -201,7 +201,7 @@ func TestStreamsLane(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{Playlist: "/p", Nonce: "n"}, nil)}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_vo")
+		q.workStreams(ctx, "i_pack_vo", false)
 
 		// Only the episode-linked AUDIO sidecars pass, in document order, as
 		// absolute paths derived from the episode's stored facts — the
@@ -228,7 +228,7 @@ func TestStreamsLane(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{}, errors.New("ffmpeg exploded"))}, QueueConfig{Backoff: time.Millisecond})
-		q.workStreams(ctx, "i_pack_fail")
+		q.workStreams(ctx, "i_pack_fail", false)
 
 		st := streamsState(t, s, "i_pack_fail", "failed", time.Second)
 		if st["failed_at"] == "" {
@@ -244,7 +244,7 @@ func TestStreamsLane(t *testing.T) {
 		}
 		// A repeated failure shortly after must NOT double the cooldown (the
 		// play-time retry re-enqueues; doubling would punish explicit retries).
-		q.workStreams(ctx, "i_pack_fail")
+		q.workStreams(ctx, "i_pack_fail", false)
 		row2 := packLedgerRow(t, s, "i_pack_fail")
 		if !row2.NextEligibleAt.Equal(row.NextEligibleAt) {
 			t.Fatalf("second failure NextEligibleAt = %v, first = %v (cooldown must stay flat)", row2.NextEligibleAt, row.NextEligibleAt)
@@ -274,7 +274,7 @@ func TestStreamsLane(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				q.workStreams(ctx, "i_pack_lease")
+				q.workStreams(ctx, "i_pack_lease", false)
 			}()
 		}
 		close(start)
@@ -293,7 +293,7 @@ func TestStreamsLane(t *testing.T) {
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 120*time.Millisecond, pack.PackOutcome{Playlist: "/p", Nonce: "n"}, nil)}, QueueConfig{LeaseTTL: 40 * time.Millisecond})
 
 		done := make(chan struct{})
-		go func() { defer close(done); q.workStreams(ctx, "i_pack_renew") }()
+		go func() { defer close(done); q.workStreams(ctx, "i_pack_renew", false) }()
 		time.Sleep(70 * time.Millisecond) // the run has outlived one TTL; renewal must have kept it alive
 		if q.leases.acquire("i_pack_renew", "other", time.Minute) {
 			t.Fatal("acquire succeeded mid-run — a live long run was treated as dead (renewal broken)")
@@ -309,7 +309,7 @@ func TestStreamsLane(t *testing.T) {
 		libID, _ := s.CreateLibrary(ctx, "tv", filepath.Join(t.TempDir(), "lib"), "TV")
 		before := streamsItem(t, s, libID, "i_pack_off")
 		q := NewQueue(Deps{Store: s, Modules: reg}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_off") // nil PackItem: no panic, no write
+		q.workStreams(ctx, "i_pack_off", false) // nil PackItem: no panic, no write
 		it := mustGetItem(t, s, "i_pack_off")
 		var doc map[string]any
 		_ = json.Unmarshal(it.Document, &doc)
@@ -363,7 +363,7 @@ func TestPackPolicyRefusal(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{}, refusal.PolicyRefusal{Reason: "codec_not_opted_in"})}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_policy")
+		q.workStreams(ctx, "i_pack_policy", false)
 
 		st := streamsState(t, s, "i_pack_policy", "failed", time.Second)
 		// The reason is the BARE gate token — the descriptor's own
@@ -390,7 +390,7 @@ func TestPackPolicyRefusal(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{}, errors.New("ffmpeg exploded"))}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_realfail")
+		q.workStreams(ctx, "i_pack_realfail", false)
 
 		streamsState(t, s, "i_pack_realfail", "failed", time.Second)
 		packLedgerRow(t, s, "i_pack_realfail") // fails the test when absent
@@ -409,7 +409,7 @@ func TestPackPolicyRefusal(t *testing.T) {
 			return pack.PackOutcome{Playlist: "/media/i_pack_heal/n1/index.m3u8", Nonce: "n1"}, nil
 		}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: pack}, QueueConfig{})
-		q.workStreams(ctx, "i_pack_heal")
+		q.workStreams(ctx, "i_pack_heal", false)
 		streamsState(t, s, "i_pack_heal", "failed", time.Second)
 
 		// Knob on: no ledger row exists, so the frontier's CoolUntil is zero
@@ -500,7 +500,7 @@ func TestStreamsMasterMarker(t *testing.T) {
 
 		rec := &packRecord{}
 		q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{Playlist: "/media/i_master_ok/ab12cd34/index.m3u8", Nonce: "ab12cd34"}, nil)}, QueueConfig{})
-		q.workStreams(ctx, "i_master_ok")
+		q.workStreams(ctx, "i_master_ok", false)
 
 		st := streamsState(t, s, "i_master_ok", "complete", time.Second)
 		// The stored doc round-trips through JSON: the written constant reads
@@ -518,11 +518,11 @@ func TestStreamsMasterMarker(t *testing.T) {
 		streamsItem(t, s, libID, "i_master_refuse")
 
 		qFail := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(&packRecord{}, 0, pack.PackOutcome{}, errors.New("ffmpeg exploded"))}, QueueConfig{Backoff: time.Millisecond})
-		qFail.workStreams(ctx, "i_master_fail")
+		qFail.workStreams(ctx, "i_master_fail", false)
 		qRefuse := NewQueue(Deps{Store: s, Modules: reg, PackItem: func(context.Context, string, string, map[string]any, []string) (pack.PackOutcome, error) {
 			return pack.PackOutcome{}, refusal.PolicyRefusal{Reason: "codec_not_opted_in"}
 		}}, QueueConfig{})
-		qRefuse.workStreams(ctx, "i_master_refuse")
+		qRefuse.workStreams(ctx, "i_master_refuse", false)
 
 		for _, id := range []string{"i_master_fail", "i_master_refuse"} {
 			st := streamsState(t, s, id, "failed", time.Second)
@@ -626,6 +626,50 @@ func parkedQueue(t *testing.T, s *store.Store, reg *module.Registry, h *packHold
 	}
 	<-h.started
 	return q
+}
+
+// TestWorkStreamsForcedRebuild is the unit-level forced-seam proof: a
+// complete-state doc is absorbed on an ordinary drain (force=false — PackItem
+// never runs) and rebuilt on an explicit repack (force=true — PackItem runs
+// and its outcome replaces doc["streams"]). This is the clause the
+// EnqueuePackRepack/EnqueuePackUrgentRepack entries purchase with their force
+// flag; without it the duplicate-front absorption would eat every legacy
+// re-heal the play verb fronts.
+func TestWorkStreamsForcedRebuild(t *testing.T) {
+	ctx := context.Background()
+	s, reg := queueTestStore(t)
+	libID, _ := s.CreateLibrary(ctx, "tv", filepath.Join(t.TempDir(), "lib"), "TV")
+	it := streamsItem(t, s, libID, "i_repack_force")
+	var doc map[string]any
+	if err := json.Unmarshal(it.Document, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	doc["streams"] = map[string]any{"state": "complete", "nonce": "n_old", "playlist": "/media/i_repack_force/n_old/index.m3u8"}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	it.Document = b
+	if err := s.PutItem(ctx, it); err != nil {
+		t.Fatalf("PutItem: %v", err)
+	}
+
+	rec := &packRecord{}
+	q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{Playlist: "/media/i_repack_force/ab12cd34/index.m3u8", Nonce: "n_new"}, nil)}, QueueConfig{})
+
+	q.workStreams(ctx, "i_repack_force", false)
+	if n := atomic.LoadInt32(&rec.calls); n != 0 {
+		t.Fatalf("PackItem calls on the absorbing drain = %d, want 0 — the complete-state front is absorbed", n)
+	}
+
+	q.workStreams(ctx, "i_repack_force", true)
+	if n := atomic.LoadInt32(&rec.calls); n != 1 {
+		t.Fatalf("PackItem calls on the forced drain = %d, want 1 — the explicit repack bypasses the absorption", n)
+	}
+	st := streamsState(t, s, "i_repack_force", "complete", time.Second)
+	if st["nonce"] != "n_new" || st["playlist"] != "/media/i_repack_force/ab12cd34/index.m3u8" {
+		t.Fatalf("persisted streams = %v, want the forced rebuild's outcome", st)
+	}
 }
 
 // TestEnqueuePackUrgent is the preferred lane's enqueue contract: accepted
@@ -800,5 +844,48 @@ func TestUrgentLaneWakesIdleWorker(t *testing.T) {
 	}
 	if calls[0] != "i_urgent" {
 		t.Fatalf("seam calls = %v, want [i_urgent]", calls)
+	}
+}
+
+// TestLeaseDropBalancesPending pins the stats law on the held-lease drop,
+// both drivers: the send side counts an accepted task pending, so a dispatch
+// dropped at the held lease must hand that count back — Stats returns to its
+// baseline, and the pack seam never runs for a dropped front.
+func TestLeaseDropBalancesPending(t *testing.T) {
+	ctx := context.Background()
+	s, reg := queueTestStore(t)
+	libID, _ := s.CreateLibrary(ctx, "tv", filepath.Join(t.TempDir(), "lib"), "TV")
+	streamsItem(t, s, libID, "i_drop_held")
+	rec := &packRecord{}
+	q := NewQueue(Deps{Store: s, Modules: reg, PackItem: packSeam(rec, 0, pack.PackOutcome{}, nil)}, QueueConfig{})
+
+	if got := q.Stats(); got.Pending != 0 || got.InFlight != 0 {
+		t.Fatalf("baseline stats = %+v, want zeros", got)
+	}
+
+	// The streams driver: the lane send carried +1 pending; the held pack
+	// lease drops the drain, and the drop must reverse the count.
+	if !q.leases.acquire("i_drop_held", streamsOwner, q.cfg.LeaseTTL) {
+		t.Fatal("blocker failed to acquire the streams lease")
+	}
+	q.statPending.Add(1) // enqueueStreamsTask's send-side increment
+	q.workStreams(ctx, "i_drop_held", false)
+	if st := q.Stats(); st.Pending != 0 || st.InFlight != 0 {
+		t.Fatalf("stats after the held-lease streams drop = %+v, want baseline", st)
+	}
+	q.leases.release("i_drop_held")
+
+	// The metadata driver: the same law — feed's send carried +1 pending;
+	// the held row lease drops the dispatch, and the drop reverses it.
+	if !q.leases.acquire("i_drop_held", "queue", q.cfg.LeaseTTL) {
+		t.Fatal("blocker failed to acquire the row lease")
+	}
+	q.statPending.Add(1) // feed's send-side increment
+	q.workItem(ctx, "i_drop_held")
+	if st := q.Stats(); st.Pending != 0 || st.InFlight != 0 {
+		t.Fatalf("stats after the held-lease metadata drop = %+v, want baseline", st)
+	}
+	if n := atomic.LoadInt32(&rec.calls); n != 0 {
+		t.Fatalf("PackItem ran %d times for dropped fronts, want 0", n)
 	}
 }

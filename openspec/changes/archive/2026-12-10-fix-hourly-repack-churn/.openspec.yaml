@@ -1,0 +1,3 @@
+schema: lite
+created: 2026-12-10
+goal: Stop ~96 wasted ffmpeg builds/day and the duplicate echo builds on prod
