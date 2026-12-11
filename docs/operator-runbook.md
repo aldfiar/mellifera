@@ -132,6 +132,22 @@ and Swagger UI carry **no data**; all data stays behind role-gated
   guard rejects any path escaping a library root (pre- and post-symlink-resolve;
   `filepath.WalkDir` does not follow symlinks).
 
+**Restricted libraries** (adult-gate-rebase). Each library carries a
+`restricted` floor: a restricted library is visible to **admin only** —
+every non-admin viewer gets the same 404/empty answers as if it did not
+exist (listings, search, `/home`, media), and paired or unbound devices
+never see it, in legacy and account modes alike. Group grants do **not**
+lift the floor. Flip it in the SPA (admin → Collections → the library's
+edit overlay, the **Restricted** switch) or via
+`PATCH /api/v1/libraries/{id}` with `{"restricted":true|false}`;
+`GET /api/v1/admin/visibility-explain` diagnoses a granted-but-invisible
+library (`restricted_floor:true`). Operational residual: a restricted
+library's relayed enrich/search jobs are claimable only by an Admin-scope
+relay executor (a device token answers `204` — restricted reads as
+nothing-to-claim), so while only devices are online those jobs accumulate
+pending; the enrichment still completes from an admin browser's relay
+session.
+
 ## 4. Plugins
 
 Seven subprocess binaries ship (all pure Go, built by `make build-plugin`):
@@ -188,6 +204,22 @@ Seven subprocess binaries ship (all pure Go, built by `make build-plugin`):
   jpeg/png only — webp/heic get their dims from exiftool at enrichment).
   RAW extensions (`.cr2 .nef .arw .dng`) are deferred — see
   [`backlog.md`](backlog.md).
+- **Facet keys (`filter_fields`).** A module's library-facet key set is a
+  module-level `filter_fields` declaration (`internal/module`); absent/empty
+  decodes nil and the listing endpoints resolve the implicit trio
+  `{genres→genre, kind→kind, status→status}` — today's behavior. The adult
+  module's cast/studio facets are NOT pre-activated: they arrive via an
+  operator module-config PUT declaring `[cast→cast, studio→studio,
+  genres→genre]`, which ships AFTER the core+SPA+TV release (the implicit
+  default changes nothing on its own, so the release is safe alone).
+  Decode-time law: a declaration with an unknown key, a non-trio key
+  claiming a reserved param, a trio key off its canonical param, or a param
+  named twice is REFUSED at decode (the caller keeps the module's prior
+  config); the trio's canonical params (genres→genre, kind→kind,
+  status→status) are the one exemption. About-blast note: if a future
+  description-carrying winner on an adult library changes the About panel,
+  it becomes the legacy trio's source — the two-block facet law keeps the
+  facets correct either way; no operator action needed.
 
 ## 5. The async enrichment queue (operations)
 

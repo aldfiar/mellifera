@@ -16,6 +16,7 @@ import {
   type FacetSelection,
   type ItemDTO,
   type LibraryDTO,
+  type LibraryFolderDTO,
   type LibraryRefreshResult,
   type ListItemsParams,
   type ParserBinding,
@@ -1049,10 +1050,11 @@ function Pagination(props: {
 // the page-turn/reset callbacks every body reuses. The optional folder drives
 // the server-side chip filter: a named folder → path_prefix (items under that
 // folder, any depth), "" (the top-level chip) → top_level=true, null → no
-// filter. The facet selection (browse-scale 5.2, the movies grid's chips)
-// rides the same law: genre/kind on the wire — every filter rides the request,
-// NEVER a client-side post-filter, which would both hide off-page items and
-// lie next to whole-library chip counts (the bug this hook parameter closes).
+// filter. The facet selection (the movies grid's chips) rides the same law:
+// the param-keyed record appends verbatim onto the wire — every filter rides
+// the request, NEVER a client-side post-filter, which would both hide
+// off-page items and lie next to whole-library chip counts (the bug this
+// hook parameter closes).
 function usePagedItems(
   libraryId: number,
   folder: string | null = null,
@@ -1063,8 +1065,7 @@ function usePagedItems(
     library: libraryId,
     path_prefix: folder !== null && folder !== "" ? folder : undefined,
     top_level: folder === "" ? true : undefined,
-    genre: facets.genre,
-    kind: facets.kind,
+    facets,
     limit: PAGE_SIZE,
     offset,
   };
@@ -1091,12 +1092,21 @@ function usePagedItems(
 // No raw filename row, no season/episode token (display-naming took both off
 // the card), no paths, no lifecycle pills (D5).
 //
-// Facet chips (browse-scale 5.2): the genre/kind lane above the grid, fed by
-// the once-per-view /facets read. Deliberately only genre/kind — /items
+// Facet chips (served-param-driven): the lane above the
+// grid, fed by the once-per-view /facets read. exclude=["status"] — /items
 // carries no facet-status param (its `status` name is pinned to the
-// enrichment-lifecycle filter), so a served status facet is not wired here.
-// A chip pick is server-side (the params ride the request) and restarts the
-// page at offset 0, like a folder switch.
+// enrichment-lifecycle filter), so a served status facet is not rendered
+// here. A chip pick is server-side (the params ride the request) and
+// restarts the page at offset 0, like a folder switch.
+//
+// Folder chips (the PhotosBody lane): a depth-2 folders read feeds an All
+// chip plus one chip per served prefix (the label is the path as served).
+// A pick rides usePagedItems' existing folder arg — path_prefix / top_level
+// on the SAME /items request the facet params ride, never a client-side
+// post-filter — and restarts the page at offset 0. The two lanes compose
+// conjunctively: both ride the one request. The SAME folder state scopes the
+// facets read (the counts re-scope to the picked prefix); All restores the
+// library-wide read.
 //
 // Exported for FacetChips' wiring tests (the fetch-seam assertions run
 // against this body directly).
@@ -1106,34 +1116,46 @@ export function MoviesBody(props: {
   refreshSources?: RefreshSourceBinding[];
 }): ReactElement {
   const [facets, setFacets] = useState<FacetSelection>({});
-  const facetsQuery = useLibraryFacets(props.libraryId);
+  const [folder, setFolder] = useState<string | null>(null);
+  const facetsQuery = useLibraryFacets(props.libraryId, folder);
+  const folders = useLibraryFolders(props.libraryId, 2);
   const { query, items, offset, prev, next, reset } = usePagedItems(
     props.libraryId,
-    null,
+    folder,
     facets,
   );
-  const toggleFacet = (key: keyof FacetSelection, value: string): void => {
+  const pickFolder = (path: string | null): void => {
+    setFolder(path);
+    reset();
+  };
+  const toggleFacet = (param: string, value: string): void => {
     setFacets((cur) => {
       const nextSelection = { ...cur };
-      if (nextSelection[key] === value) {
-        delete nextSelection[key];
+      if (nextSelection[param] === value) {
+        delete nextSelection[param];
       } else {
-        nextSelection[key] = value;
+        nextSelection[param] = value;
       }
       return nextSelection;
     });
     reset();
   };
-  const filtered =
-    facets.genre !== undefined || facets.kind !== undefined;
+  const filtered = Object.keys(facets).length > 0;
 
-  // The chip lane renders in EVERY body state (loading/error/empty/grid): it
-  // is the control driving the listing's query — unmounting it behind the
-  // refetch it triggered would strand the operator mid-interaction.
+  // The chip lanes render in EVERY body state (loading/error/empty/grid):
+  // they are the controls driving the listing's query — unmounting either
+  // behind the refetch it triggered would strand the operator mid-interaction.
+  const folderLane = (
+    <FolderChipLane
+      folders={folders.data?.folders ?? []}
+      active={folder}
+      onPick={pickFolder}
+    />
+  );
   const facetLane = (
     <FacetChips
       facets={facetsQuery.data?.facets}
-      keys={["genres", "kind"]}
+      exclude={["status"]}
       active={facets}
       onToggle={toggleFacet}
     />
@@ -1142,6 +1164,7 @@ export function MoviesBody(props: {
   if (query.isLoading) {
     return (
       <section className="flex flex-col gap-3">
+        {folderLane}
         {facetLane}
         <LoadingState label="Loading items…" />
       </section>
@@ -1150,6 +1173,7 @@ export function MoviesBody(props: {
   if (query.error) {
     return (
       <section className="flex flex-col gap-3">
+        {folderLane}
         {facetLane}
         <ErrorState error={query.error as ApiError} onRetry={query.refetch} />
       </section>
@@ -1158,6 +1182,7 @@ export function MoviesBody(props: {
   if (items.length === 0 && offset === 0) {
     return (
       <section className="flex flex-col gap-3">
+        {folderLane}
         {facetLane}
         <EmptyState
           message={
@@ -1172,6 +1197,7 @@ export function MoviesBody(props: {
 
   return (
     <section className="flex flex-col gap-3">
+      {folderLane}
       {facetLane}
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {items.map((item, index) => (
@@ -1391,50 +1417,59 @@ function durationSeconds(doc: ItemDocument): number | null {
 // ---- image (photos) — box 5.3 -----------------------------------------------
 
 // PhotosBody — the photos layout: the subfolder chip row from
-// GET /api/v1/libraries/{id}/folders above a CSS-columns masonry grid of item
-// tiles with capture-date footers. A picked chip SERVER-FILTERS the stream
+// GET /api/v1/libraries/{id}/folders?depth=2 above a CSS-columns masonry grid
+// of item tiles with capture-date footers. The depth-2 read serves
+// second-level prefixes as chips exactly like the movies lane; the store's
+// shallow-file rule keeps loose files under their folder entry and top-level
+// files under the "" entry. A picked chip SERVER-FILTERS the stream
 // (?path_prefix= for a named folder, ?top_level=true for top-level files);
 // All clears the filter. The grid therefore pages the exact stream the chip
 // counts, and Next/Prev step within the folder — a folder switch restarts at
 // offset 0.
 //
+// The chip lane renders in EVERY body state (loading/error/empty/grid) — the
+// MoviesBody lane law: it is the control driving the listing's query, and
+// unmounting it behind the refetch it triggered would strand the operator
+// mid-interaction.
+//
 // `folder` is the selected prefix: null = All, "" = top-level files (the
-// folders endpoint reports them with path ""), otherwise the depth-1 prefix.
+// folders endpoint reports them with path ""), otherwise the served prefix.
 function PhotosBody(props: { libraryId: number }): ReactElement {
   const [folder, setFolder] = useState<string | null>(null);
   const { query, items, offset, prev, next, reset } = usePagedItems(props.libraryId, folder);
-  const folders = useLibraryFolders(props.libraryId);
-
-  if (query.isLoading) {
-    return <LoadingState label="Loading items…" />;
-  }
-  if (query.error) {
-    return <ErrorState error={query.error as ApiError} onRetry={query.refetch} />;
-  }
-
+  const folders = useLibraryFolders(props.libraryId, 2);
   const pickFolder = (path: string | null): void => {
     setFolder(path);
     reset();
   };
+  const folderLane = (
+    <FolderChipLane
+      folders={folders.data?.folders ?? []}
+      active={folder}
+      onPick={pickFolder}
+    />
+  );
+
+  if (query.isLoading) {
+    return (
+      <section className="flex flex-col gap-3">
+        {folderLane}
+        <LoadingState label="Loading items…" />
+      </section>
+    );
+  }
+  if (query.error) {
+    return (
+      <section className="flex flex-col gap-3">
+        {folderLane}
+        <ErrorState error={query.error as ApiError} onRetry={query.refetch} />
+      </section>
+    );
+  }
 
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by folder">
-        <FolderChip
-          label="All"
-          active={folder === null}
-          onClick={() => pickFolder(null)}
-        />
-        {(folders.data?.folders ?? []).map((f) => (
-          <FolderChip
-            key={f.path}
-            label={f.path === "" ? "Top level" : f.path}
-            count={f.items}
-            active={folder === f.path}
-            onClick={() => pickFolder(f.path)}
-          />
-        ))}
-      </div>
+      {folderLane}
 
       {items.length === 0 && offset === 0 ? (
         <EmptyState message="No items in this collection." />
@@ -1456,6 +1491,38 @@ function PhotosBody(props: { libraryId: number }): ReactElement {
       )}
       <Pagination offset={offset} count={items.length} onPrev={prev} onNext={next} />
     </section>
+  );
+}
+
+// FolderChipLane — the folder chip row shared by both collection bodies: the
+// All chip plus one FolderChip per served row (label = the path as served,
+// "" → "Top level", the count alongside). One component, not two JSX copies:
+// the lane's a11y contract (role="group", aria-label "Filter by folder") and
+// its served-bytes rendering law live in exactly one place. Each host renders
+// the lane in EVERY body state — it is the control driving the host's listing
+// query, never unmounted behind the refetch it triggered.
+function FolderChipLane(props: {
+  folders: LibraryFolderDTO[];
+  active: string | null;
+  onPick: (path: string | null) => void;
+}): ReactElement {
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by folder">
+      <FolderChip
+        label="All"
+        active={props.active === null}
+        onClick={() => props.onPick(null)}
+      />
+      {props.folders.map((f) => (
+        <FolderChip
+          key={f.path}
+          label={f.path === "" ? "Top level" : f.path}
+          count={f.items}
+          active={props.active === f.path}
+          onClick={() => props.onPick(f.path)}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -1615,11 +1682,12 @@ function seriesBacking(doc: SeriesDTO["document"]): string | null {
 // active facet filter says so instead — never "not scanned"). `chain` threads
 // through to the series menu's Refresh metadata… row (box 2.3).
 //
-// Facet chips (browse-scale 5.2): the full genre/kind/status lane above the
-// grid, wired into the /series query — each picked chip rides the request as
-// ?genre=/kind=/status= (single value per key, conjunct across keys), the
-// facets themselves fetched once per view through the shared ["facets"]
-// cache. Exported (via SerialsBody below) for FacetChips' wiring tests.
+// Facet chips (served-param-driven): the full lane above
+// the grid, wired into the /series query — each picked chip rides the request
+// as its served ?param= (single value per param, conjunct across params), no
+// endpoint exclusion (/series accepts every declared facet), the facets
+// themselves fetched once per view through the shared ["facets"] cache.
+// Exported (via SerialsBody below) for FacetChips' wiring tests.
 function SeriesGrid(props: {
   libraryId: number;
   chain?: ParserBinding[];
@@ -1628,21 +1696,18 @@ function SeriesGrid(props: {
   const [facets, setFacets] = useState<FacetSelection>({});
   const facetsQuery = useLibraryFacets(props.libraryId);
   const series = useSeries(props.libraryId, facets);
-  const toggleFacet = (key: keyof FacetSelection, value: string): void => {
+  const toggleFacet = (param: string, value: string): void => {
     setFacets((cur) => {
       const nextSelection = { ...cur };
-      if (nextSelection[key] === value) {
-        delete nextSelection[key];
+      if (nextSelection[param] === value) {
+        delete nextSelection[param];
       } else {
-        nextSelection[key] = value;
+        nextSelection[param] = value;
       }
       return nextSelection;
     });
   };
-  const filtered =
-    facets.genre !== undefined ||
-    facets.kind !== undefined ||
-    facets.status !== undefined;
+  const filtered = Object.keys(facets).length > 0;
 
   // The chip lane renders in EVERY grid state (loading/error/empty/grid):
   // it is the control driving the /series query — unmounting it behind the
@@ -1650,7 +1715,6 @@ function SeriesGrid(props: {
   const facetLane = (
     <FacetChips
       facets={facetsQuery.data?.facets}
-      keys={["genres", "kind", "status"]}
       active={facets}
       onToggle={toggleFacet}
     />

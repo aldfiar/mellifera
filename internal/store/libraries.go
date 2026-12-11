@@ -25,6 +25,12 @@ type Library struct {
 	DisplayName    string
 	Description    string
 	StreamsEnabled bool
+	// Restricted is the per-library restricted floor: DEFAULT 0 (visible) so
+	// the column's arrival never hides an existing library; a restricted
+	// library drops out of the viewer's visible set at identity's join, and
+	// the store reads stay value-agnostic — what the flag means is decided
+	// above the store.
+	Restricted bool
 	// NamingGroupStyle / NamingElementName are the display-naming knobs
 	// (display-naming): two opaque TEXT strings persisted verbatim — the
 	// store parses neither. "" is the unset value and doubles as the
@@ -34,7 +40,7 @@ type Library struct {
 	CreatedAt         time.Time
 }
 
-// FolderCount is one depth-1 relative-path prefix of a library's items with the
+// FolderCount is one relative-path prefix of a library's items with the
 // number of items under it. Top-level files report Path "" (LibraryFolders).
 type FolderCount struct {
 	Path  string
@@ -67,25 +73,28 @@ func (s *Store) CreateLibrary(ctx context.Context, moduleID, rootPath, displayNa
 
 // UpdateLibrary applies a partial update to the library row: a nil argument
 // leaves the column unchanged (PATCH {display_name?, description?,
-// streams_enabled?, naming_group_style?, naming_element_name?}); a non-nil
-// pointer overwrites it — including a non-nil "" which stores the empty
-// string (the module-default marker for the naming columns). The identity
+// streams_enabled?, restricted?, naming_group_style?, naming_element_name?});
+// a non-nil pointer overwrites it — including a non-nil "" which stores the
+// empty string (the module-default marker for the naming columns), and a
+// non-nil false which clears the restricted floor (only the pointer's
+// PRESENCE means "write" — false is a real state, not an absence). The identity
 // columns (module_id, root_path) are NOT updatable here — moving a root
 // re-identifies every item and is not an API operation (web-ui-phase-3 D2).
 // The naming columns are opaque strings: the store COALESCEs and persists
 // them verbatim, parsing nothing (display-naming). A missing row yields a
 // wrapped sql.ErrNoRows (the api layer maps it to 404); the updated row is
 // returned.
-func (s *Store) UpdateLibrary(ctx context.Context, id int64, displayName, description *string, streamsEnabled *bool, namingGroupStyle, namingElementName *string) (Library, error) {
+func (s *Store) UpdateLibrary(ctx context.Context, id int64, displayName, description *string, streamsEnabled, restricted *bool, namingGroupStyle, namingElementName *string) (Library, error) {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE libraries SET
   display_name        = COALESCE(?, display_name),
   description         = COALESCE(?, description),
   streams_enabled     = COALESCE(?, streams_enabled),
+  restricted          = COALESCE(?, restricted),
   naming_group_style  = COALESCE(?, naming_group_style),
   naming_element_name = COALESCE(?, naming_element_name)
 WHERE id = ?`,
-		displayName, description, streamsEnabled, namingGroupStyle, namingElementName, id,
+		displayName, description, streamsEnabled, restricted, namingGroupStyle, namingElementName, id,
 	)
 	if err != nil {
 		return Library{}, fmt.Errorf("store: update library %d: %w", id, err)
@@ -186,16 +195,9 @@ func (s *Store) LibrarySummary(ctx context.Context, id int64, v access.Viewer) (
 	return items, updatedAt, nil
 }
 
-// LibraryFolders aggregates the library's items into depth-1 relative-path
-// prefixes entirely in SQL (no documents loaded): the prefix is the text before
-// the first '/', "" for top-level files. Rows are path-ordered; the count
-// excludes deleted items (same literal carve-out as LibrarySummary). A missing
-// — or viewer-hidden — library yields a wrapped sql.ErrNoRows.
-func (s *Store) LibraryFolders(ctx context.Context, id int64, v access.Viewer) ([]FolderCount, error) {
-	if err := libraryVisible(ctx, s.db, id, v); err != nil {
-		return nil, err
-	}
-	rows, err := s.db.QueryContext(ctx, `
+// libraryFoldersSQL is the depth-1 prefix literal, kept byte-identical to the
+// pre-depth form: depth 1 is the photos behavior's regression-free floor.
+const libraryFoldersSQL = `
 SELECT CASE WHEN instr(relative_path, '/') = 0
             THEN ''
             ELSE substr(relative_path, 1, instr(relative_path, '/') - 1)
@@ -204,7 +206,57 @@ SELECT CASE WHEN instr(relative_path, '/') = 0
 FROM items
 WHERE library_id = ? AND status <> 'deleted'
 GROUP BY prefix
-ORDER BY prefix`, id)
+ORDER BY prefix`
+
+// libraryFoldersDepthSQL groups by the first min(depth, slash-count) segments
+// of relative_path: the recursive walk consumes one folder segment per step
+// (only while the remainder still contains a separator, and at most depth
+// steps), so a file shallower than the requested depth stops under ALL its
+// folder segments and a top-level file never leaves the "" bucket. The
+// per-item MAX(k) row is the deepest reached step — its bare acc column is
+// that item's prefix by SQLite's bare-column-with-max law.
+const libraryFoldersDepthSQL = `
+WITH RECURSIVE walk(id, acc, rest, k) AS (
+  SELECT id, '', relative_path, 0
+  FROM items
+  WHERE library_id = ? AND status <> 'deleted'
+  UNION ALL
+  SELECT walk.id,
+         walk.acc || CASE WHEN walk.acc = '' THEN '' ELSE '/' END
+             || substr(walk.rest, 1, instr(walk.rest, '/') - 1),
+         substr(walk.rest, instr(walk.rest, '/') + 1),
+         walk.k + 1
+  FROM walk
+  WHERE walk.k < ? AND instr(walk.rest, '/') > 0
+)
+SELECT prefix, COUNT(*) AS items
+FROM (SELECT id, acc AS prefix, MAX(k) AS k FROM walk GROUP BY id)
+GROUP BY prefix
+ORDER BY prefix`
+
+// LibraryFolders aggregates the library's items into relative-path prefixes
+// entirely in SQL (no documents loaded). The depth law: depth 1 groups by the
+// text before the first '/', "" for top-level files (the pre-change literal);
+// depth N>1 groups by the first min(N, slash-count) segments of relative_path,
+// so a file shallower than the requested depth groups under ALL its folder
+// segments — loose "vr/x.mp4" lands in the "vr" entry, never a singleton per
+// file — and a depth below 1 behaves as 1. Rows are path-ordered; the count
+// excludes deleted items (same literal carve-out as LibrarySummary). A missing
+// — or viewer-hidden — library yields a wrapped sql.ErrNoRows.
+func (s *Store) LibraryFolders(ctx context.Context, id int64, depth int, v access.Viewer) ([]FolderCount, error) {
+	if err := libraryVisible(ctx, s.db, id, v); err != nil {
+		return nil, err
+	}
+	if depth < 1 {
+		depth = 1
+	}
+	query := libraryFoldersSQL
+	args := []any{id}
+	if depth > 1 {
+		query = libraryFoldersDepthSQL
+		args = append(args, depth)
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: library %d folders: %w", id, err)
 	}
@@ -325,10 +377,10 @@ func (s *Store) GetLibrary(ctx context.Context, id int64, v access.Viewer) (Libr
 	clause, visArgs := visibleWhere(v, "id")
 	args := append([]any{id}, visArgs...)
 	row := s.db.QueryRowContext(ctx,
-		"SELECT id, module_id, root_path, display_name, description, streams_enabled, naming_group_style, naming_element_name, created_at FROM libraries WHERE "+andVisible("id = ?", clause),
+		"SELECT id, module_id, root_path, display_name, description, streams_enabled, restricted, naming_group_style, naming_element_name, created_at FROM libraries WHERE "+andVisible("id = ?", clause),
 		args...,
 	)
-	if err := row.Scan(&l.ID, &l.ModuleID, &l.RootPath, &l.DisplayName, &l.Description, &l.StreamsEnabled, &l.NamingGroupStyle, &l.NamingElementName, &createdText); err != nil {
+	if err := row.Scan(&l.ID, &l.ModuleID, &l.RootPath, &l.DisplayName, &l.Description, &l.StreamsEnabled, &l.Restricted, &l.NamingGroupStyle, &l.NamingElementName, &createdText); err != nil {
 		return Library{}, fmt.Errorf("store: get library %d: %w", id, err)
 	}
 	created, err := parseTime(createdText)
@@ -340,15 +392,17 @@ func (s *Store) GetLibrary(ctx context.Context, id int64, v access.Viewer) (Libr
 }
 
 // ListLibraries returns the viewer's visible library rows ordered id ASC —
-// every row for the see-all viewers (System/Admin/LegacyDevice, byte-identical
-// to pre-accounts), only the granted rows for a scoped user. The visibility
+// every row for the Admin-carrying scopes (System/Admin, byte-identical to
+// pre-accounts), exactly the RESOLVED SET's rows for every other scope: a
+// User's group grants and a LegacyDevice's resolver set ride the same bound
+// IN-list (the legacy clause is a set, never a see-all boolean). The visibility
 // ids ride as BOUND args (INV1: nothing is interpolated). A libraries table
 // with zero visible rows yields a non-nil empty slice so the api handler
 // serializes {"items":[]} rather than {"items":null} (the JSON contract the
 // admin panel library list relies on).
 func (s *Store) ListLibraries(ctx context.Context, v access.Viewer) ([]Library, error) {
 	clause, visArgs := visibleWhere(v, "id")
-	query := "SELECT id, module_id, root_path, display_name, description, streams_enabled, naming_group_style, naming_element_name, created_at FROM libraries"
+	query := "SELECT id, module_id, root_path, display_name, description, streams_enabled, restricted, naming_group_style, naming_element_name, created_at FROM libraries"
 	if clause != "" {
 		query += " WHERE " + clause
 	}
@@ -364,7 +418,7 @@ func (s *Store) ListLibraries(ctx context.Context, v access.Viewer) ([]Library, 
 			l           Library
 			createdText string
 		)
-		if err := rows.Scan(&l.ID, &l.ModuleID, &l.RootPath, &l.DisplayName, &l.Description, &l.StreamsEnabled, &l.NamingGroupStyle, &l.NamingElementName, &createdText); err != nil {
+		if err := rows.Scan(&l.ID, &l.ModuleID, &l.RootPath, &l.DisplayName, &l.Description, &l.StreamsEnabled, &l.Restricted, &l.NamingGroupStyle, &l.NamingElementName, &createdText); err != nil {
 			return nil, fmt.Errorf("store: list libraries scan: %w", err)
 		}
 		created, err := parseTime(createdText)

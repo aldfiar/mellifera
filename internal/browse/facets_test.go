@@ -143,7 +143,7 @@ func TestFacetsMatchAboutResolver(t *testing.T) {
 			for lib := range tt.docs {
 				namerByLib[lib] = tt.namer(lib)
 			}
-			got := buildFacets(facetResolver(namerByLib), tt.docs)
+			got := buildFacets(facetResolver(namerByLib), nil, tt.docs)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("buildFacets =\n\t%#v\nwant\n\t%#v", got, tt.want)
 			}
@@ -158,7 +158,7 @@ func TestPhotoLibraryEmpty(t *testing.T) {
 	namer := map[string]naming.Namer{
 		"photos": {Chain: []naming.TitleSourceBinding{{ID: "alpha", Enabled: true}}},
 	}
-	got := buildFacets(facetResolver(namer), map[string][]json.RawMessage{
+	got := buildFacets(facetResolver(namer), nil, map[string][]json.RawMessage{
 		"photos": {},
 	})
 	f, ok := got["photos"]
@@ -189,7 +189,7 @@ func TestZeroCountOmitted(t *testing.T) {
 		// Ghost/film/ended resolve to count 0 under the About semantics.
 		json.RawMessage(`{"sources":{"alpha":{"description":"the show","genres":["Winner"],"kind":"series","status":"continuing"},"beta":{"description":"later","genres":["Ghost"],"kind":"film","status":"ended"}}}`),
 	}}
-	got := buildFacets(facetResolver(namer), docs)
+	got := buildFacets(facetResolver(namer), nil, docs)
 	want := map[string][]Facet{"lib": {
 		{Key: "genres", Values: []FacetValue{{Value: "Winner", Count: 1}}},
 		{Key: "kind", Values: []FacetValue{{Value: "series", Count: 1}}},
@@ -204,5 +204,145 @@ func TestZeroCountOmitted(t *testing.T) {
 				t.Errorf("facet %s serves %q at count %d — count 0 must omit the value", f.Key, v.Value, v.Count)
 			}
 		}
+	}
+}
+
+// TestFacetsDeclaredKeys pins the declared-key counting law: each declared
+// key reads its pinned block of the ONE resolver output — the trio the
+// synopsis block (genres flooring to the standalone facts block when no
+// synopsis carrier resolved), cast its object entries' name members, and
+// studio/aired_on the standalone facts block — with non-conforming values
+// flooring to absent, unknown keys contributing nothing, honest absence
+// for a key with no carriers, and facets served in declared order. A nil
+// keys answer floors to the implicit trio. Table-driven over the REAL
+// naming.Namer.MetadataFor.
+func TestFacetsDeclaredKeys(t *testing.T) {
+	namer := naming.Namer{Chain: []naming.TitleSourceBinding{{ID: "alpha", Enabled: true}}}
+
+	tests := []struct {
+		name string
+		// keys is the per-library declaration; a lib absent from the map
+		// (or mapped to nil) exercises the nil floor — the implicit trio.
+		keys map[string][]string
+		docs map[string][]json.RawMessage
+		want map[string][]Facet
+		// namer overrides the default single-source alpha chain — the
+		// no-stitching case needs beta ON the chain for its namespace to
+		// resolve at all.
+		namer *naming.Namer
+	}{
+		{
+			name: "cast counts object entries' names; non-conforming entries floor to absent",
+			keys: map[string][]string{"lib": {"cast", "studio"}},
+			docs: map[string][]json.RawMessage{"lib": {
+				json.RawMessage(`{"sources":{"alpha":{"cast":[{"name":"Zorro"},{"name":"Alpha"},"bare string",{"role":"no name"},{"name":""}]}}}`),
+			}},
+			want: map[string][]Facet{"lib": {
+				{Key: "cast", Values: []FacetValue{{Value: "Alpha", Count: 1}, {Value: "Zorro", Count: 1}}},
+			}},
+		},
+		{
+			name: "studio and aired_on count from the facts block, served in declared order",
+			keys: map[string][]string{"lib": {"aired_on", "studio"}},
+			docs: map[string][]json.RawMessage{"lib": {
+				json.RawMessage(`{"sources":{"alpha":{"studio":"Toho","aired_on":"1998-10-16"}}}`),
+				json.RawMessage(`{"sources":{"alpha":{"studio":"Daiei","aired_on":"1997-04-06"}}}`),
+				json.RawMessage(`{"sources":{"alpha":{"studio":"Toho","aired_on":"1997-04-06"}}}`),
+			}},
+			want: map[string][]Facet{"lib": {
+				{Key: "aired_on", Values: []FacetValue{{Value: "1997-04-06", Count: 2}, {Value: "1998-10-16", Count: 1}}},
+				{Key: "studio", Values: []FacetValue{{Value: "Toho", Count: 2}, {Value: "Daiei", Count: 1}}},
+			}},
+		},
+		{
+			name: "genres floor to the facts block when no synopsis carrier exists",
+			keys: map[string][]string{"lib": {"genres"}},
+			docs: map[string][]json.RawMessage{"lib": {
+				json.RawMessage(`{"sources":{"alpha":{"genres":["Fantasy","Tokusatsu"],"studio":"Toho"}}}`),
+				json.RawMessage(`{"sources":{"alpha":{"description":"d","genres":["Drama"]}}}`),
+			}},
+			want: map[string][]Facet{"lib": {
+				{Key: "genres", Values: []FacetValue{{Value: "Drama", Count: 1}, {Value: "Fantasy", Count: 1}, {Value: "Tokusatsu", Count: 1}}},
+			}},
+		},
+		{
+			name: "a later namespace's facts genres never stitch into a present synopsis block",
+			namer: &naming.Namer{Chain: []naming.TitleSourceBinding{
+				{ID: "alpha", Enabled: true},
+				{ID: "beta", Enabled: true},
+			}},
+			keys: map[string][]string{"lib": {"genres", "kind"}},
+			docs: map[string][]json.RawMessage{"lib": {
+				json.RawMessage(`{"sources":{"alpha":{"description":"d"},"beta":{"genres":["Ghost"]}}}`),
+			}},
+			want: map[string][]Facet{"lib": {}},
+		},
+		{
+			name: "one namespace winning both groups: trio from about, scalars from facts",
+			keys: map[string][]string{"lib": {"genres", "kind", "studio", "cast"}},
+			docs: map[string][]json.RawMessage{"lib": {
+				json.RawMessage(`{"sources":{"alpha":{"description":"d","genres":["G"],"kind":"series","studio":"Toho"}}}`),
+			}},
+			want: map[string][]Facet{"lib": {
+				{Key: "genres", Values: []FacetValue{{Value: "G", Count: 1}}},
+				{Key: "kind", Values: []FacetValue{{Value: "series", Count: 1}}},
+				{Key: "studio", Values: []FacetValue{{Value: "Toho", Count: 1}}},
+			}},
+		},
+		{
+			name: "honest absence: a declared key with no carriers serves no facet",
+			keys: map[string][]string{"lib": {"cast", "studio", "aired_on"}},
+			docs: map[string][]json.RawMessage{"lib": {
+				json.RawMessage(`{"sources":{"alpha":{"studio":"Toho"}}}`),
+			}},
+			want: map[string][]Facet{"lib": {
+				{Key: "studio", Values: []FacetValue{{Value: "Toho", Count: 1}}},
+			}},
+		},
+		{
+			name: "a key outside the vocabulary contributes nothing",
+			keys: map[string][]string{"lib": {"parser", "studio"}},
+			docs: map[string][]json.RawMessage{"lib": {
+				json.RawMessage(`{"sources":{"alpha":{"studio":"Toho"}}}`),
+			}},
+			want: map[string][]Facet{"lib": {
+				{Key: "studio", Values: []FacetValue{{Value: "Toho", Count: 1}}},
+			}},
+		},
+		{
+			name: "declarations are per library; an unanswered library floors to the trio",
+			keys: map[string][]string{"a": {"studio"}},
+			docs: map[string][]json.RawMessage{
+				"a": {json.RawMessage(`{"sources":{"alpha":{"studio":"Toho"}}}`)},
+				"b": {json.RawMessage(`{"sources":{"alpha":{"description":"d","genres":["Drama"],"kind":"series"}}}`)},
+			},
+			want: map[string][]Facet{
+				"a": {
+					{Key: "studio", Values: []FacetValue{{Value: "Toho", Count: 1}}},
+				},
+				"b": {
+					{Key: "genres", Values: []FacetValue{{Value: "Drama", Count: 1}}},
+					{Key: "kind", Values: []FacetValue{{Value: "series", Count: 1}}},
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			caseNamer := namer
+			if tt.namer != nil {
+				caseNamer = *tt.namer
+			}
+			namerByLib := map[string]naming.Namer{}
+			for lib := range tt.docs {
+				namerByLib[lib] = caseNamer
+			}
+			keys := func(lib string) []string { return tt.keys[lib] }
+			got := buildFacets(facetResolver(namerByLib), keys, tt.docs)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("buildFacets =\n\t%#v\nwant\n\t%#v", got, tt.want)
+			}
+		})
 	}
 }

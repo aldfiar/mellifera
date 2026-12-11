@@ -14,7 +14,8 @@ import (
 // metadata block resolves each convention group WHOLE from the FIRST
 // effectively-enabled source_chain namespace that carries it — first-chain-
 // wins, the gate-muted source skipped, a partial winner served with just its
-// own members, and no carrier serving nothing.
+// own members, and no carrier serving nothing. The facts group is additive:
+// it resolves on the fact keys alone, independent of the synopsis group.
 func TestMetadataProjection(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -37,6 +38,15 @@ func TestMetadataProjection(t *testing.T) {
 					"episodes":    json.Number("13"),
 					"aired_on":    "2005-04-02",
 				},
+				"facts": map[string]any{
+					"source":   "alpha",
+					"genres":   []any{"Drama", "Sci-Fi"},
+					"score":    json.Number("4.6"),
+					"kind":     "tv",
+					"status":   "released",
+					"episodes": json.Number("13"),
+					"aired_on": "2005-04-02",
+				},
 			},
 		},
 		{
@@ -53,16 +63,18 @@ func TestMetadataProjection(t *testing.T) {
 			doc:   `{"sources":{"alpha":{"description":"Alpha desc"},"beta":{"description":"Beta desc","genres":["Beta genre"]}}}`,
 			want: map[string]any{
 				// alpha wins the group on its description and carries no
-				// genres — beta's genres NEVER stitch in.
+				// genres — beta's genres NEVER stitch into about. beta is
+				// still the first FACT carrier, so facts resolves from it.
 				"about": map[string]any{"source": "alpha", "description": "Alpha desc"},
+				"facts": map[string]any{"source": "beta", "genres": []any{"Beta genre"}},
 			},
 		},
 		{
 			name:  "no_carrier_serves_nothing",
 			chain: []TitleSourceBinding{{ID: "alpha", Enabled: true}, {ID: "beta", Enabled: true}},
-			// an empty cast array is not a carrier; facts alone never claim
-			// the synopsis group.
-			doc:  `{"sources":{"alpha":{"genres":["Orphan facts"]},"beta":{"cast":[]}}}`,
+			// an empty cast array is not a carrier and neither namespace
+			// carries a description or a fact key.
+			doc:  `{"sources":{"alpha":{},"beta":{"cast":[]}}}`,
 			want: nil,
 		},
 		{
@@ -115,6 +127,44 @@ func TestMetadataProjection(t *testing.T) {
 				"cast":  []any{map[string]any{"name": "Rei"}},
 			},
 		},
+		{
+			name:  "facts_group_is_additive_with_studio",
+			chain: []TitleSourceBinding{{ID: "alpha", Enabled: true}},
+			doc:   `{"sources":{"alpha":{"description":"Alpha desc","studio":"Toho","genres":["Drama"]}}}`,
+			want: map[string]any{
+				// studio rides along on the synopsis winner AND joins the
+				// standalone facts block — one winner, two blocks.
+				"about": map[string]any{
+					"source":      "alpha",
+					"description": "Alpha desc",
+					"studio":      "Toho",
+					"genres":      []any{"Drama"},
+				},
+				"facts": map[string]any{
+					"source": "alpha",
+					"studio": "Toho",
+					"genres": []any{"Drama"},
+				},
+			},
+		},
+		{
+			name:  "studio_absent_floors_in_both_blocks",
+			chain: []TitleSourceBinding{{ID: "alpha", Enabled: true}},
+			doc:   `{"sources":{"alpha":{"description":"Alpha desc","studio":"","genres":["Drama"]}}}`,
+			want: map[string]any{
+				// a placeholder-empty studio floors to absent everywhere —
+				// no studio member in about, no studio member in facts.
+				"about": map[string]any{
+					"source":      "alpha",
+					"description": "Alpha desc",
+					"genres":      []any{"Drama"},
+				},
+				"facts": map[string]any{
+					"source": "alpha",
+					"genres": []any{"Drama"},
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,6 +179,122 @@ func TestMetadataProjection(t *testing.T) {
 	t.Run("empty_chain_serves_nil", func(t *testing.T) {
 		if got := (Namer{}).MetadataFor(json.RawMessage(`{"sources":{"alpha":{"description":"d"}}}`)); got != nil {
 			t.Fatalf("empty chain MetadataFor = %#v, want nil", got)
+		}
+	})
+}
+
+// TestFactsGroupCarrier pins the standalone facts group's carrier law
+// (dynamic-metadata-filters 1.1): the first effectively-enabled namespace
+// carrying at least one fact key wins the group WHOLE — description plays
+// no role in the carrier test, a partial winner floors honest with only its
+// own members, and no fact carrier anywhere serves no facts member at all.
+func TestFactsGroupCarrier(t *testing.T) {
+	tests := []struct {
+		name  string
+		chain []TitleSourceBinding
+		doc   string
+		want  map[string]any // nil = no block at all (honest absence)
+	}{
+		{
+			name:  "facts_only_namespace_resolves_facts_without_a_description",
+			chain: []TitleSourceBinding{{ID: "alpha", Enabled: true}},
+			// no description anywhere: about never serves, facts still does
+			// — the fact keys are the carrier test, description is not.
+			doc: `{"sources":{"alpha":{"genres":["Drama","Sci-Fi"],"score":8.1}}}`,
+			want: map[string]any{
+				"facts": map[string]any{
+					"source": "alpha",
+					"genres": []any{"Drama", "Sci-Fi"},
+					"score":  json.Number("8.1"),
+				},
+			},
+		},
+		{
+			name:  "first_fact_carrier_wins_whole_against_a_later_one",
+			chain: []TitleSourceBinding{{ID: "alpha", Enabled: true}, {ID: "beta", Enabled: true}},
+			doc:   `{"sources":{"alpha":{"score":7.5},"beta":{"genres":["Beta genre"],"studio":"Beta Studio"}}}`,
+			want: map[string]any{
+				// alpha carries a fact key first — beta's facts NEVER
+				// stitch in, not even the members alpha lacks.
+				"facts": map[string]any{"source": "alpha", "score": json.Number("7.5")},
+			},
+		},
+		{
+			name:  "partial_fact_carrier_floors_honest",
+			chain: []TitleSourceBinding{{ID: "alpha", Enabled: true}},
+			doc:   `{"sources":{"alpha":{"studio":"Toho","score":""}}}`,
+			want: map[string]any{
+				// the winner carries only its own members: studio verbatim,
+				// the placeholder-empty score floored to absent.
+				"facts": map[string]any{"source": "alpha", "studio": "Toho"},
+			},
+		},
+		{
+			name:  "no_fact_carrier_serves_no_facts",
+			chain: []TitleSourceBinding{{ID: "alpha", Enabled: true}, {ID: "beta", Enabled: true}},
+			doc:   `{"sources":{"alpha":{"description":"Alpha desc","cast":[{"name":"Rei"}]},"beta":{"cast":[{"name":"Asuka"}]}}}`,
+			want: map[string]any{
+				// about and cast resolve; no namespace carries a fact key,
+				// so the facts member is absent from the output entirely.
+				"about": map[string]any{"source": "alpha", "description": "Alpha desc"},
+				"cast":  []any{map[string]any{"name": "Rei"}},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n := Namer{Chain: tt.chain}
+			got := n.MetadataFor(json.RawMessage(tt.doc))
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("MetadataFor =\n\t%#v\nwant\n\t%#v", got, tt.want)
+			}
+		})
+	}
+
+	// A serial document: identity-only namespaces carry no fact keys and are
+	// skipped; the description+facts winner serves the facts block byte-equal
+	// to the about block's ride-along facts.
+	t.Run("serial_document_facts_byte_equal_to_about_facts", func(t *testing.T) {
+		n := Namer{Chain: []TitleSourceBinding{
+			{ID: "tmdb", Enabled: true}, {ID: "tvdb", Enabled: true}, {ID: "parser", Enabled: true},
+		}}
+		doc := `{"sources":{` +
+			`"tmdb":{"title":"Show"},` +
+			`"tvdb":{"title":"Show"},` +
+			`"parser":{"title":"Show","description":"Parsed desc","genres":["Drama","Sci-Fi"],` +
+			`"score":8.7,"kind":"tv","status":"released","episodes":24,"aired_on":"2005-04-02","studio":"Toho"}}}`
+		got := n.MetadataFor(json.RawMessage(doc))
+		if got == nil {
+			t.Fatal("MetadataFor = nil, want about + facts blocks")
+		}
+		about, ok := got["about"].(map[string]any)
+		if !ok {
+			t.Fatalf("about block missing: %#v", got)
+		}
+		facts, ok := got["facts"].(map[string]any)
+		if !ok {
+			t.Fatalf("facts block missing: %#v", got)
+		}
+		aboutFacts := map[string]any{}
+		for _, key := range metadataFactKeys {
+			if v, ok := about[key]; ok {
+				aboutFacts[key] = v
+			}
+		}
+		factsMembers := map[string]any{}
+		for key, v := range facts {
+			if key != "source" {
+				factsMembers[key] = v
+			}
+		}
+		if len(aboutFacts) == 0 {
+			t.Fatal("about block carries no ride-along facts")
+		}
+		if !reflect.DeepEqual(aboutFacts, factsMembers) {
+			t.Fatalf("about facts =\n\t%#v\nfacts members =\n\t%#v", aboutFacts, factsMembers)
+		}
+		if facts["source"] != "parser" || about["source"] != "parser" {
+			t.Fatalf("blocks resolved from wrong namespaces: about=%v facts=%v", about["source"], facts["source"])
 		}
 	})
 }

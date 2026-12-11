@@ -81,25 +81,37 @@ func TestViewerForMapping(t *testing.T) {
 		}
 	})
 
-	t.Run("device_legacy_today", func(t *testing.T) {
+	t.Run("device_resolved_set", func(t *testing.T) {
 		st := openAPIStore(t)
 		ident, _ := seedViewerIdentity(t, st, "alia")
+		l1 := seedLibrary(t, st, "/lib/one")
+		l2 := seedLibrary(t, st, "/lib/two")
 		a := &app{deps: Deps{Store: st, Identity: ident}}
 
-		// Today's device principal carries no bound user (7.1 widens
-		// Principal with the credential's UserID) — the unbound see-all
-		// LegacyDevice posture, NOT the zero Viewer.
-		v, _ := a.viewerFor(viewerRequest(Principal{Role: RoleClient}))
-		if !v.Admin || v.UserID != 0 {
-			t.Fatalf("device viewer = %+v, want LegacyDevice (see-all, slot 0)", v)
+		// The device principal carries no bound user (7.1 widens Principal
+		// with the credential's UserID) — it resolves the LIVE
+		// non-restricted set through the legacy-device clause, slot 0, and
+		// is NOT the zero Viewer nor see-all.
+		v, ctx := a.viewerFor(viewerRequest(Principal{Role: RoleClient}))
+		if v.Admin || v.UserID != 0 {
+			t.Fatalf("device viewer = %+v, want the unprivileged slot-0 device scope", v)
+		}
+		if !slices.Equal(v.VisibleLibraryIDs, []int64{l1, l2}) {
+			t.Fatalf("device visible set = %v, want both open libraries [%d %d]", v.VisibleLibraryIDs, l1, l2)
+		}
+		if !viewerEq(access.FromContext(ctx), v) {
+			t.Fatalf("stashed viewer = %+v, want %+v", access.FromContext(ctx), v)
 		}
 	})
 
 	t.Run("legacy_collapse_zero_users", func(t *testing.T) {
 		st := openAPIStore(t)
 		// Identity wired but NO users: the runtime-legacy collapse (D1) —
-		// today's scope for EVERY principal, decided before any mapping.
+		// the legacy scope for every principal, decided before any mapping:
+		// the env admin keeps Admin, the device resolves the same live
+		// non-restricted set as under a live deployment.
 		ident := identity.NewService(st, nil)
+		l1 := seedLibrary(t, st, "/lib/open")
 		a := &app{deps: Deps{Store: st, Identity: ident}}
 
 		av, _ := a.viewerFor(viewerRequest(Principal{Role: RoleAdmin}))
@@ -107,22 +119,22 @@ func TestViewerForMapping(t *testing.T) {
 			t.Fatalf("collapsed env-admin viewer = %+v, want Admin (as today)", av)
 		}
 		dv, _ := a.viewerFor(viewerRequest(Principal{Role: RoleClient}))
-		if !dv.Admin || dv.UserID != 0 {
-			t.Fatalf("collapsed device viewer = %+v, want LegacyDevice (as today)", dv)
+		if dv.Admin || dv.UserID != 0 || !slices.Equal(dv.VisibleLibraryIDs, []int64{l1}) {
+			t.Fatalf("collapsed device viewer = %+v, want the resolved set [%d], slot 0", dv, l1)
 		}
 	})
 
 	t.Run("nil_identity_legacy_no_panic", func(t *testing.T) {
 		st := openAPIStore(t)
-		// Nil Identity = runtime-legacy behavior (the nil-safe Deps
-		// contract): ResolveViewer is never consulted — a non-nil service
-		// is the only way this leg could panic, so the clean run IS the
-		// proof nothing resolved.
+		// Nil Identity (the nil-safe Deps contract): there is NO service to
+		// resolve the device set with — the env admin keeps the explicit
+		// Admin scope, the device fails closed to the zero Viewer. The
+		// clean run IS the proof nothing resolved.
 		a := &app{deps: Deps{Store: st}}
 
 		dv, _ := a.viewerFor(viewerRequest(Principal{Role: RoleClient}))
-		if !dv.Admin || dv.UserID != 0 {
-			t.Fatalf("nil-identity device viewer = %+v, want LegacyDevice", dv)
+		if !isZeroViewer(dv) {
+			t.Fatalf("nil-identity device viewer = %+v, want the zero Viewer (fail closed)", dv)
 		}
 		av, _ := a.viewerFor(viewerRequest(Principal{Role: RoleAdmin}))
 		if !av.Admin {
@@ -230,4 +242,33 @@ func TestViewerForMapping(t *testing.T) {
 			t.Fatalf("second viewerFor re-stashed: context identity changed")
 		}
 	})
+}
+
+// TestViewerNilIdentity sweeps EVERY device principal shape through the
+// nil-Identity leg (the nil-safe Deps contract): with no identity service
+// there is nothing to resolve the device set with, so each one lands on the
+// zero Viewer — fail closed, unstashed (a zero viewer never memoizes).
+func TestViewerNilIdentity(t *testing.T) {
+	st := openAPIStore(t)
+	seedLibrary(t, st, "/lib/unreachable")
+	a := &app{deps: Deps{Store: st}}
+
+	for name, p := range map[string]Principal{
+		"unbound_device":           {Role: RoleClient},
+		"bound_device_no_identity": {Role: RoleClient, UserID: 7},
+		"zero_principal":           {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, ctx := a.viewerFor(viewerRequest(p))
+			if !isZeroViewer(v) {
+				t.Fatalf("nil-identity viewer for %s = %+v, want the zero Viewer (fail closed)", name, v)
+			}
+			// The zero viewer is never stashed — the request context stays
+			// clean, so a later call re-resolves instead of memoizing
+			// absence.
+			if !isZeroViewer(access.FromContext(ctx)) {
+				t.Fatalf("nil-identity viewer for %s got stashed: %+v", name, access.FromContext(ctx))
+			}
+		})
+	}
 }

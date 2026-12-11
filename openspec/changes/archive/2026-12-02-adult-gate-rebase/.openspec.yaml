@@ -1,0 +1,4 @@
+schema: lite
+created: 2026-12-02
+goal: Only admin sees restricted libraries anywhere; restricted vanishes (404),
+  never renders locked

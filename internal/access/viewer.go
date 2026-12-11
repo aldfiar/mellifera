@@ -12,11 +12,11 @@ package access
 // set — the store's visibility fragment collapses it to `1=0`. Unrestricted
 // scope is always an explicit, constructed decision, never an absence.
 type Viewer struct {
-	// Admin marks an UNRESTRICTED (see-all) scope: the System, Admin, and
-	// LegacyDevice scopes all carry it, which is what the store's visibility
-	// fragment keys on ("" clause, byte-identical SQL to pre-accounts). A
-	// User scope and the zero value carry it false — their reads are
-	// narrowed to UserID's visible set.
+	// Admin marks an UNRESTRICTED (see-all) scope: the System and Admin
+	// scopes carry it, which is what the store's visibility fragment keys
+	// on ("" clause, byte-identical SQL to pre-accounts). A User scope, a
+	// LegacyDevice scope, and the zero value carry it false — their reads
+	// are narrowed to VisibleLibraryIDs.
 	Admin bool
 
 	// UserID is the acting user's row id; 0 for the non-user scopes
@@ -66,8 +66,13 @@ func User(userID int64, visibleLibraryIDs []int64, chainMutes map[string]bool) V
 	}
 }
 
-// LegacyDevice is the unbound-device scope — today's see-all posture
-// (D1 documented residual until the restricted-library floor lands). It is
-// deliberately NOT the zero Viewer: an unbound device is an explicit
-// see-all principal, while the zero Viewer fails closed.
-func LegacyDevice() Viewer { return Viewer{Admin: true} }
+// LegacyDevice is the unbound-device scope: it sees exactly the set its
+// caller resolves — identity.ResolveDeviceViewer's live non-restricted
+// libraries (the legacy-device clause) — and stamps the legacy ledger slot
+// (UserID 0). The set is COPIED (the User-constructor copy law); an empty
+// set narrows every read to nothing — fail closed, never see-all.
+func LegacyDevice(visibleLibraryIDs []int64) Viewer {
+	ids := make([]int64, len(visibleLibraryIDs))
+	copy(ids, visibleLibraryIDs)
+	return Viewer{VisibleLibraryIDs: ids}
+}

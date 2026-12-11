@@ -157,7 +157,8 @@ func (r *Relay) Enqueue(ctx context.Context, plan []relay.PlanSpec, purpose, row
 // UPDATE does the exclusive pick (D3; Relay adds no locking of its own). v is
 // the claimant's resolved Viewer (l6-accounts 11.1): the pool is scoped to
 // its visible libraries — invisible libraries' jobs are never handed out,
-// while the title-free 0-jobs stay claimable by any principal. The claim
+// and search jobs (library_id 0) are Admin-scope-only: the descriptor
+// bytes carry the identify query text. The claim
 // stamps the principal's hash and a lease_until of now + TTL. Nothing
 // claimable is not-found (false, nil error) — the caller never spins.
 func (r *Relay) Claim(ctx context.Context, principalHash string, v access.Viewer) (relay.RelayJob, bool, error) {
@@ -229,8 +230,8 @@ ORDER BY completed_at DESC, id DESC`,
 // grant, unbind-to-scoped, an Identity read failure) refuses with wrapped
 // sql.ErrNoRows — the 409 shape upstream — leaving the row untouched and the
 // claim released: the plan blob's titles never reach the narrowed principal.
-// A 0-job (search) ingests for every authenticated principal; a see-all
-// viewer completes byte-identically to pre-accounts. A done enrich job is a
+// A see-all viewer completes byte-identically to pre-accounts. A done enrich
+// job is a
 // completion (D5): the ledger row clears (reset-on-success) and the library
 // wakes. A failed enrich round increments the ledger attempts column (the
 // same column Enqueue increments — never a new counter); the THIRD failed

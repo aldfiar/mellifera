@@ -24,16 +24,20 @@ import (
 //   - env-admin principal → access.Admin() (all-seeing, ledger slot 0).
 //   - device principal → the bound user's grant union via
 //     identity.ResolveViewer (keyed on Principal.UserID, stamped by the
-//     auth chain), else access.LegacyDevice() when unbound — today's
-//     explicit see-all. Devices are NEVER role-projected: isAdmin=false
-//     even for a device bound to an admin-role user.
+//     auth chain), else identity.ResolveDeviceViewer's live non-restricted
+//     set (access.LegacyDevice) when unbound. Devices are NEVER
+//     role-projected: isAdmin=false even for a device bound to an
+//     admin-role user.
 //   - session principal → the middleware already projected the role (D11):
 //     an admin-role user's session carries RoleAdmin and lands in the
 //     IsAdmin leg (the identical all-seeing Admin scope); a non-admin
 //     session resolves the user's grant union.
-//   - HasUsers()==0 (runtime legacy, D1) or nil Deps.Identity (the nil-safe
-//     Deps contract) collapses EVERY principal to today's scope BEFORE any
-//     mapping — zero-user deployments are byte-identical to pre-accounts.
+//   - HasUsers()==0 (runtime legacy) collapses every principal to the
+//     legacy scope BEFORE any mapping: the env admin keeps Admin(), the
+//     device resolves the same live non-restricted set as under a live
+//     deployment. The nil Deps.Identity leg (the nil-safe Deps contract)
+//     has NO service to resolve with: the env admin keeps Admin(), every
+//     other principal fails closed to the zero Viewer.
 
 // viewerFor resolves the calling request's authority scope and returns it
 // together with the request context that carries it. The returned context is
@@ -66,14 +70,20 @@ func (a *app) resolveViewer(ctx context.Context) access.Viewer {
 		return access.Viewer{}
 	}
 	if a.deps.Identity == nil {
-		return legacyScope(p)
+		// No identity service to resolve with: the env admin keeps the
+		// explicit Admin scope; every other principal fails closed — the
+		// zero Viewer IS the resolution impossibility, resolved.
+		if p.IsAdmin() {
+			return access.Admin()
+		}
+		return access.Viewer{}
 	}
 	has, err := a.deps.Identity.HasUsers(ctx)
 	if err != nil {
 		return access.Viewer{}
 	}
 	if !has {
-		return legacyScope(p)
+		return a.legacyScope(ctx, p)
 	}
 	return a.principalViewer(ctx, p)
 }
@@ -86,7 +96,7 @@ func (a *app) principalViewer(ctx context.Context, p Principal) access.Viewer {
 		return access.Admin()
 	}
 	if p.UserID == 0 {
-		return access.LegacyDevice()
+		return a.deviceViewer(ctx)
 	}
 	v, err := a.deps.Identity.ResolveViewer(ctx, p.UserID, false)
 	if err != nil {
@@ -95,15 +105,27 @@ func (a *app) principalViewer(ctx context.Context, p Principal) access.Viewer {
 	return v
 }
 
-// legacyScope is "today's scope" for a principal (D1's runtime-legacy and
-// nil-Identity postures): the env admin keeps the all-seeing Admin scope,
-// every other principal the unbound device's explicit see-all. Never the
-// zero Viewer — these are constructed see-all scopes, not absence.
-func legacyScope(p Principal) access.Viewer {
+// legacyScope is the runtime-legacy collapse arm's scope for a principal —
+// the env admin keeps the all-seeing Admin scope; every other
+// principal resolves the same live non-restricted set an unbound device
+// gets under a live deployment. A resolution error fails closed (the zero
+// Viewer) — never an implicit see-all.
+func (a *app) legacyScope(ctx context.Context, p Principal) access.Viewer {
 	if p.IsAdmin() {
 		return access.Admin()
 	}
-	return access.LegacyDevice()
+	return a.deviceViewer(ctx)
+}
+
+// deviceViewer resolves the unbound-device scope through the identity
+// service's legacy-device clause; a resolution error fails closed to the
+// zero Viewer.
+func (a *app) deviceViewer(ctx context.Context) access.Viewer {
+	v, err := a.deps.Identity.ResolveDeviceViewer(ctx)
+	if err != nil {
+		return access.Viewer{}
+	}
+	return v
 }
 
 // isZeroViewer reports whether v is the zero Viewer (fail-closed absence —

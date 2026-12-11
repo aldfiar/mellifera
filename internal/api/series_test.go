@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mellifera/mellifera/internal/access"
+	"github.com/mellifera/mellifera/internal/identity"
 	"github.com/mellifera/mellifera/internal/scan"
 	"github.com/mellifera/mellifera/internal/store"
 )
@@ -65,11 +66,13 @@ func TestSeriesRoutesBrowseGated(t *testing.T) {
 	seedSeries(t, st, libB, "Other", dirDoc, "pending")
 
 	t.Run("client_role_reaches_all_three_routes", func(t *testing.T) {
-		// No resolver mints RoleClient yet, so the client-authorization path is
-		// exercised via the synthetic-principal injector over the REAL
-		// mountV1Routes wiring (the TestNew_RoleGating seam).
+		// No auth middleware mints RoleClient yet, so the client-authorization
+		// path is exercised via the synthetic-principal injector over the REAL
+		// mountV1Routes wiring (the TestNew_RoleGating seam); the identity
+		// service rides along so the device principal resolves its live set
+		// (both libraries open — every route answers 200).
 		client := gatingRouter(Deps{
-			AdminToken: adminToken, Store: st,
+			AdminToken: adminToken, Store: st, Identity: identity.NewService(st, nil),
 			Scan: func(context.Context, int64) (scan.Result, error) { return scan.Result{}, nil },
 		}, RoleClient)
 		for _, path := range []string{

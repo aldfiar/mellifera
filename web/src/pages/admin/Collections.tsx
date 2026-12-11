@@ -55,17 +55,20 @@ import {
 //  - the add-collection form: type, name, description, root folder POSTing
 //    {module_id, root_path, display_name, description} verbatim to
 //    POST /api/v1/libraries (Go createLibraryRequest, handlers.go:33-38).
-//  - the edit overlay per row: Name/Description inputs + read-only Type and
-//    root folder with the identity warning, PATCHing
-//    {display_name, description} to PATCH /api/v1/libraries/{id}; canonical
-//    400 (immutable-field attempt) / 404 (unknown) errors surface inline,
-//    success closes the overlay and re-fetches the table (["libraries"]
-//    invalidation in useUpdateLibrary).
+//  - the edit overlay per row: Name/Description inputs, the Restricted
+//    switch (admin-only — the shared form renders it on this surface alone),
+//    read-only Type and root folder with the identity warning, PATCHing
+//    {display_name, description, restricted} to PATCH /api/v1/libraries/{id};
+//    canonical 400 (immutable-field attempt) / 404 (unknown) errors surface
+//    inline, success closes the overlay and re-fetches the table
+//    (["libraries"] invalidation in useUpdateLibrary).
 //
 // INV-verbatim-payload: the create POST body is exactly { module_id, root_path,
 // display_name, description }; the PATCH body carries only the editable
 // fields (UpdateLibraryRequest omits root_path/module_id so the client cannot
-// even build an immutable-field PATCH — the server would 400 it).
+// even build an immutable-field PATCH — the server would 400 it). The
+// Restricted switch rides the PATCH only on the admin surface (showRestricted)
+// — the shared form's default body stays {display_name, description}.
 // INV-no-direct-fetch: this page uses ONLY the query hooks in lib/queries.ts.
 // INV-scan-not-retried / INV-patch-not-retried: mutations are retry:0 — the
 // operator re-clicks on failure (no auto-retry on a 400/404).
@@ -236,17 +239,18 @@ export default function Collections(): ReactElement {
 
 // EditOverlay — the per-row edit dialog. The form itself is the SHARED
 // EditLibraryForm (ui-management pass 3): the same component the collection
-// Manage overlay's Edit library section embeds. The admin overlay's own
-// contract is unchanged: success closes the overlay (onSaved = onClose — the
-// table re-fetch comes from useUpdateLibrary's invalidations), a canonical
-// error renders inline and the overlay STAYS OPEN.
+// Manage overlay's Edit library section embeds, here with showRestricted so
+// the admin surface alone carries the Restricted switch. The admin overlay's
+// own contract is unchanged: success closes the overlay (onSaved = onClose —
+// the table re-fetch comes from useUpdateLibrary's invalidations), a
+// canonical error renders inline and the overlay STAYS OPEN.
 function EditOverlay(props: { lib: LibraryDTO; onClose: () => void }): ReactElement {
   const { lib, onClose } = props;
   return (
     <div className="overlay-backdrop" role="dialog" aria-modal="true" aria-label={`Edit ${lib.display_name}`}>
       <div className="overlay-card">
         <h3 className="mb-4 text-base font-semibold">Edit collection</h3>
-        <EditLibraryForm lib={lib} onSaved={onClose} onCancel={onClose} />
+        <EditLibraryForm lib={lib} onSaved={onClose} onCancel={onClose} showRestricted />
       </div>
     </div>
   );
@@ -254,25 +258,29 @@ function EditOverlay(props: { lib: LibraryDTO; onClose: () => void }): ReactElem
 
 // EditLibraryForm — the SHARED edit-library form (ui-management pass 3), used
 // by BOTH the admin panel's EditOverlay and the collection Manage overlay's
-// Edit library section. Name/Description are the only editable fields; Type
-// and the root folder render read-only with the identity warning (moving the
-// root re-identifies all items — the PATCH endpoint would 400 a
+// Edit library section. Name/Description are the only always-editable fields;
+// showRestricted adds the admin-only Restricted switch (role="switch", seeded
+// from the library's echoed state; the PATCH carries it only on this surface
+// — the Manage-sheet body stays {display_name, description}). Type and the
+// root folder render read-only with the identity warning (moving the root
+// re-identifies all items — the PATCH endpoint would 400 a
 // root_path/module_id attempt anyway, and UpdateLibraryRequest cannot carry
-// those fields). Submit PATCHes {display_name, description} ONLY; a canonical
-// 400/404 renders inline and the form STAYS (no auto-retry, no auto-close on
-// failure); success calls onSaved — the admin overlay closes there, the
-// Manage overlay closes its sheet (each save is an independent boundary; the
-// edit landing is the operator's done signal there).
+// those fields). A canonical 400/404 renders inline and the form STAYS (no
+// auto-retry, no auto-close on failure); success calls onSaved — the admin
+// overlay closes there, the Manage overlay closes its sheet (each save is an
+// independent boundary; the edit landing is the operator's done signal there).
 export function EditLibraryForm(props: {
   lib: LibraryDTO;
   onSaved: () => void;
   onCancel?: () => void;
+  showRestricted?: boolean;
 }): ReactElement {
   const { lib, onSaved } = props;
   const update = useUpdateLibrary();
 
   const [displayName, setDisplayName] = useState(lib.display_name);
   const [description, setDescription] = useState(lib.description);
+  const [restricted, setRestricted] = useState(lib.restricted ?? false);
 
   function onSubmit(e: FormEvent<HTMLFormElement>): void {
     e.preventDefault();
@@ -280,6 +288,9 @@ export function EditLibraryForm(props: {
       display_name: displayName.trim(),
       description: description.trim(),
     };
+    if (props.showRestricted) {
+      req.restricted = restricted;
+    }
     update.mutate({ id: lib.id, req }, { onSuccess: onSaved });
   }
 
@@ -310,6 +321,28 @@ export function EditLibraryForm(props: {
           onChange={(e) => setDescription(e.target.value)}
         />
       </div>
+
+      {props.showRestricted ? (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="edit-restricted">Restricted</Label>
+          <div className="flex items-center gap-2">
+            <Button
+              id="edit-restricted"
+              type="button"
+              size="sm"
+              variant="outline"
+              role="switch"
+              aria-checked={restricted}
+              onClick={() => setRestricted((r) => !r)}
+            >
+              {restricted ? "on" : "off"}
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              Invisible to non-admin viewers; grants do not lift this floor.
+            </span>
+          </div>
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-2">
         <span className="text-sm font-medium">Type</span>

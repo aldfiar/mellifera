@@ -1,0 +1,4 @@
+schema: lite
+created: 2026-11-30
+goal: Scale the grab deadline by probed width/duration and serialize grabs
+  inside frame-grabber so sweeps converge at any worker count

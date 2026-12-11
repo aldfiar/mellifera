@@ -66,7 +66,7 @@ func TestAdminMiddleware_TokenMatrix(t *testing.T) {
 			var hasPrincipal bool
 			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				called = true
-				principal, hasPrincipal = principalFromContext(r.Context())
+				principal, hasPrincipal = requestPrincipal(r)
 				w.WriteHeader(http.StatusOK)
 			})
 			wrapped := authMiddleware(adminToken, tc.credStore, nil)(next)

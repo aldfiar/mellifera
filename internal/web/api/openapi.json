@@ -1862,7 +1862,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "the resolved grant: visible flag, granting groups with positions, the full visible set, chain mutes",
+                        "description": "the resolved grant: visible flag, granting groups with positions, the restricted-floor marker, the full visible set, chain mutes",
                         "schema": {
                             "$ref": "#/definitions/api.adminVisibilityExplain"
                         }
@@ -3175,6 +3175,18 @@
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "folder prefix filter — restrict counts to rows under this folder (leading/trailing slashes trimmed, '.'/'..' segments rejected)",
+                        "name": "path_prefix",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "restrict counts to top-level rows (conflicts with path_prefix)",
+                        "name": "top_level",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3216,7 +3228,7 @@
                 "tags": [
                     "libraries"
                 ],
-                "summary": "Depth-1 folder prefixes and item counts for a library",
+                "summary": "Folder prefixes and item counts for a library",
                 "operationId": "library-folders",
                 "parameters": [
                     {
@@ -3225,6 +3237,12 @@
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "folder depth (default 1; non-integer or negative falls back to 1; capped at 5)",
+                        "name": "depth",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -4583,7 +4601,7 @@
                     }
                 },
                 "source_chain": {
-                    "description": "SourceChain is the module's gate-resolved source chain in CHAIN order\n(media-data-convention D6) — the served resolution order the projection\nwalks (budget — see Deps.SourceInventory).",
+                    "description": "SourceChain is the module's gate-resolved source chain in CHAIN order —\nthe served resolution order the projection\nwalks (budget — see Deps.SourceInventory).",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.titleSourceBinding"
@@ -4803,6 +4821,9 @@
                 },
                 "library_id": {
                     "type": "integer"
+                },
+                "restricted_floor": {
+                    "type": "boolean"
                 },
                 "user_id": {
                     "type": "integer"
@@ -5068,6 +5089,9 @@
                 "key": {
                     "type": "string"
                 },
+                "param": {
+                    "type": "string"
+                },
                 "values": {
                     "type": "array",
                     "items": {
@@ -5180,7 +5204,7 @@
                     "type": "string"
                 },
                 "metadata": {
-                    "description": "Metadata is the convention projection (media-data-convention D5) — the\nsame read-time block seriesDTO carries.",
+                    "description": "Metadata is the convention projection — the\nsame read-time block seriesDTO carries.",
                     "type": "object",
                     "additionalProperties": {}
                 },
@@ -5310,6 +5334,9 @@
                 },
                 "naming_group_style": {
                     "type": "string"
+                },
+                "restricted": {
+                    "type": "boolean"
                 },
                 "root_path": {
                     "type": "string"
@@ -5849,7 +5876,7 @@
                     "type": "integer"
                 },
                 "metadata": {
-                    "description": "Metadata is the convention projection (media-data-convention D5):\nabout/cast/episode resolved over the gate-resolved chain — first\nenabled carrier wins WHOLE; omitempty when none.",
+                    "description": "Metadata is the convention projection:\nabout/cast/episode resolved over the gate-resolved chain — first\nenabled carrier wins WHOLE; omitempty when none.",
                     "type": "object",
                     "additionalProperties": {}
                 },
@@ -6113,6 +6140,9 @@
                     "items": {
                         "type": "string"
                     }
+                },
+                "restricted": {
+                    "type": "boolean"
                 },
                 "root_path": {
                     "type": "string"

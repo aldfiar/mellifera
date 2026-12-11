@@ -54,31 +54,31 @@ RETURNING id, purpose, row_id, library_id, plugin_id, plan, state,
 // inside the claim predicate, the pairing precedent).
 const relayClaimableSQL = "state = 'pending' OR (state = 'claimed' AND lease_until < ?)"
 
-// relayClaimWhere is the claim's visibility conjunct over relay_jobs
-// (l6-accounts 11.1) — the WHERE fragment for relayJobClaimSQL's %s slot
-// plus the bound args to append after the claim's own stamps. Same shape
-// law as visibleWhere (D3/D7 — canonical there); the relay delta is the
-// 0-job disjunct: "(library_id = 0 OR library_id IN (?,?,…))" — a 0-job
-// (search, library_id 0) carries NO titles, so it is safe for any
-// authenticated principal while library-backed jobs must sit in the
-// claimant's grant union. A nil or empty visible set fails closed to
-// "library_id = 0" — a NARROWER conjunct, never the empty clause.
+// relayClaimWhere is the claim's visibility conjunct over relay_jobs —
+// the WHERE fragment for relayJobClaimSQL's %s slot plus the bound args to append after the claim's own stamps. Same
+// shape law as visibleWhere (D3/D7 — canonical there); the conjunct is
+// "library_id IN (?,?,…)" — a job is claimable only from a library in the
+// claimant's grant union. Search jobs (library_id 0) are Admin-scope-only:
+// identify queries carry the QUERY TEXT in the descriptor bytes and
+// device browsers run relay loops, so a non-Admin claimant never sees them.
+// A nil or empty visible set fails closed to "1=0" — nothing claimable,
+// never the empty clause.
 func relayClaimWhere(v access.Viewer) (clause string, args []any) {
 	if v.Admin {
 		return "", nil
 	}
 	if len(v.VisibleLibraryIDs) == 0 {
-		return "library_id = 0", nil
+		return "1=0", nil
 	}
 	var b strings.Builder
-	b.WriteString("(library_id = 0 OR library_id IN (")
+	b.WriteString("library_id IN (")
 	for i := range v.VisibleLibraryIDs {
 		if i > 0 {
 			b.WriteByte(',')
 		}
 		b.WriteByte('?')
 	}
-	b.WriteString("))")
+	b.WriteString(")")
 	args = make([]any, len(v.VisibleLibraryIDs))
 	for i, id := range v.VisibleLibraryIDs {
 		args[i] = id

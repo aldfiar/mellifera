@@ -33,6 +33,7 @@ import (
 
 	"github.com/mellifera/mellifera/internal/access"
 	"github.com/mellifera/mellifera/internal/api"
+	"github.com/mellifera/mellifera/internal/identity"
 	"github.com/mellifera/mellifera/internal/pairing"
 	"github.com/mellifera/mellifera/internal/store"
 	"github.com/mellifera/mellifera/internal/stream"
@@ -76,6 +77,12 @@ func TestPairingJointFlow(t *testing.T) {
 		AdminToken: adminToken,
 		Store:      st,
 		Pairing:    pairingSvc,
+		// The production identity wiring (cmd/mellifera newIdentityService):
+		// the real Service over the shared store, time.Now spelled out per
+		// the constructor's production contract. Without it the nil-Identity
+		// floor fail-closes EVERY non-admin principal — the device leg below
+		// would 404 before its own assertions could run.
+		Identity: identity.NewService(st, time.Now),
 		// The cmd/mellifera Playback closure mirrored in miniature (package
 		// main is unimportable — the established harness contract): GetItem →
 		// Describe + a fresh media token for the cookie delivery.
@@ -204,6 +211,27 @@ func TestPairingJointFlow(t *testing.T) {
 	}
 	if forbidden.Error.Code != "forbidden" {
 		t.Fatalf("device POST /libraries error code = %q, want forbidden (canonical body)", forbidden.Error.Code)
+	}
+
+	// --- leg 5b: the restricted floor fails the seam closed ---
+	// Flagging the item's library restricted drops it from the unbound
+	// device's resolved set (ResolveDeviceViewer's WHERE restricted = 0),
+	// so the SAME playback call the leg above answered 200 now answers the
+	// canonical 404 — the item exists, the floor hides it.
+	restricted := true
+	if _, err := st.UpdateLibrary(ctx, libID, nil, nil, nil, &restricted, nil, nil); err != nil {
+		t.Fatalf("UpdateLibrary restrict: %v", err)
+	}
+	var hidden struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if status := doRequest(t, client, http.MethodGet, srv.URL+"/api/v1/items/qa-pair-item/playback", deviceToken, nil, &hidden); status != http.StatusNotFound {
+		t.Fatalf("restricted-library playback: HTTP %d, want 404 (fail-closed at the seam)", status)
+	}
+	if hidden.Error.Code != "not_found" {
+		t.Fatalf("restricted-library playback error code = %q, want not_found (the item reads as absent, never forbidden)", hidden.Error.Code)
 	}
 
 	// --- leg 6: revoking the device kills the credential ---

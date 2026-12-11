@@ -62,6 +62,7 @@ type updateLibraryRequest struct {
 	DisplayName       *string   `json:"display_name"`
 	Description       *string   `json:"description"`
 	StreamsEnabled    *bool     `json:"streams_enabled"`
+	Restricted        *bool     `json:"restricted"`
 	RootPath          *string   `json:"root_path"`
 	ModuleID          *string   `json:"module_id"`
 	Parsers           *[]string `json:"parsers"`
@@ -79,6 +80,7 @@ type libraryDTO struct {
 	DisplayName       string              `json:"display_name"`
 	Description       string              `json:"description"`
 	StreamsEnabled    bool                `json:"streams_enabled"`
+	Restricted        bool                `json:"restricted"`
 	NamingGroupStyle  string              `json:"naming_group_style"`
 	NamingElementName string              `json:"naming_element_name"`
 	Module            *ModulePresentation `json:"module,omitempty"`
@@ -113,14 +115,14 @@ type ModulePresentation struct {
 	// surfaces): modeled, loaded, gate-enabled bindings in config order; the
 	// display walk ignores it (budget — see Deps.SourceInventory).
 	RefreshSources []titleSourceBinding `json:"refresh_sources,omitempty"`
-	// SourceChain is the module's gate-resolved source chain in CHAIN order
-	// (media-data-convention D6) — the served resolution order the projection
+	// SourceChain is the module's gate-resolved source chain in CHAIN order —
+	// the served resolution order the projection
 	// walks (budget — see Deps.SourceInventory).
 	SourceChain []titleSourceBinding `json:"source_chain,omitempty"`
 }
 
-// titleSourceBinding aliases naming.TitleSourceBinding (browse-scale 1.1 —
-// the composer that reads it lives there): keeps every api-side signature,
+// titleSourceBinding aliases naming.TitleSourceBinding (the composer that
+// reads it lives there): keeps every api-side signature,
 // JSON tag, and Add* path byte-identical.
 type titleSourceBinding = naming.TitleSourceBinding
 
@@ -157,8 +159,8 @@ type librarySummaryResponse struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-// folderDTO is one depth-1 folder prefix + its item count; top-level files
-// report Path "".
+// folderDTO is one folder prefix + its item count at the requested depth;
+// top-level files report Path "".
 type folderDTO struct {
 	Path  string `json:"path"`
 	Items int64  `json:"items"`
@@ -168,6 +170,15 @@ type folderDTO struct {
 type libraryFoldersResponse struct {
 	Folders []folderDTO `json:"folders"`
 }
+
+// Folder-depth bounds for GET /libraries/{id}/folders: unlike the item-page
+// limit a bad depth is NOT a 400 — the aggregate is well-defined at depth 1,
+// so malformed input silently falls back to the default instead of hiding a
+// client bug behind an error the rail can't render.
+const (
+	foldersDefaultDepth = 1
+	foldersMaxDepth     = 5
+)
 
 // Progress listing defaults (web-ui-phase-3): a smaller page than the item
 // tables; unlike parsePagination a PRESENT non-integer limit is a 400 (the
@@ -231,7 +242,7 @@ type seriesDTO struct {
 	// the first chain poster's URL — omitempty = honest absence, never a
 	// placeholder; read-time only, never persisted.
 	Artwork string `json:"artwork,omitempty"`
-	// Metadata is the convention projection (media-data-convention D5):
+	// Metadata is the convention projection:
 	// about/cast/episode resolved over the gate-resolved chain — first
 	// enabled carrier wins WHOLE; omitempty when none.
 	Metadata map[string]any `json:"metadata,omitempty"`
@@ -323,7 +334,7 @@ type itemDTO struct {
 	// thumbnail leg stays client-side by design.
 	Artwork      string   `json:"artwork,omitempty"`
 	ExtraParsers []string `json:"extra_parsers,omitempty"`
-	// Metadata is the convention projection (media-data-convention D5) — the
+	// Metadata is the convention projection — the
 	// same read-time block seriesDTO carries.
 	Metadata map[string]any `json:"metadata,omitempty"`
 	// RecScore is the read-time score (recommendation-sorting D7):
@@ -364,7 +375,8 @@ func (a *app) createLibrary(w http.ResponseWriter, r *http.Request) {
 		RootPath:       req.RootPath,
 		DisplayName:    req.DisplayName,
 		Description:    req.Description,
-		StreamsEnabled: true, // the column default (D-8): a new library packages
+		StreamsEnabled: true,  // the column default (D-8): a new library packages
+		Restricted:     false, // the column default: only PATCH flips the flag
 	})
 }
 
@@ -428,7 +440,7 @@ func (a *app) patchLibrary(w http.ResponseWriter, r *http.Request) {
 			"naming_element_name's {...} groups must each be exactly {title}, {season}, or {episode}", false)
 		return
 	}
-	lib, err := a.deps.Store.UpdateLibrary(r.Context(), id, req.DisplayName, req.Description, req.StreamsEnabled, req.NamingGroupStyle, req.NamingElementName)
+	lib, err := a.deps.Store.UpdateLibrary(r.Context(), id, req.DisplayName, req.Description, req.StreamsEnabled, req.Restricted, req.NamingGroupStyle, req.NamingElementName)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "not_found", "library "+chi.URLParam(r, "id")+" not found", false)
@@ -559,14 +571,17 @@ func (a *app) librarySummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, librarySummaryResponse{LibraryID: id, Items: items, UpdatedAt: updatedAt})
 }
 
-// libraryFolders: {id} → store.LibraryFolders → libraryFoldersResponse; the
-// depth-1 aggregate runs in SQL; missing id → 404, non-integer id → 400.
+// libraryFolders: {id} + ?depth= → store.LibraryFolders →
+// libraryFoldersResponse; the aggregate runs in SQL; missing id → 404,
+// non-integer id → 400. The depth law: absent ?depth= is depth 1, a
+// non-integer or negative value falls back to 1, above 5 clamps to 5.
 //
-// @Summary      Depth-1 folder prefixes and item counts for a library
+// @Summary      Folder prefixes and item counts for a library
 // @Tags         libraries
 // @ID           library-folders
 // @Router       /libraries/{id}/folders [get]
-// @Param        id path int true "library id"
+// @Param        id    path int    true  "library id"
+// @Param        depth query int    false "folder depth (default 1; non-integer or negative falls back to 1; capped at 5)"
 // @Success      200 {object} libraryFoldersResponse
 // @Failure      400 {object} errorBody
 // @Failure      404 {object} errorBody
@@ -577,8 +592,14 @@ func (a *app) libraryFolders(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "library id must be an integer", false)
 		return
 	}
+	depth := foldersDefaultDepth
+	if q := r.URL.Query().Get("depth"); q != "" {
+		if n, err := strconv.Atoi(q); err == nil && n >= foldersDefaultDepth {
+			depth = min(n, foldersMaxDepth)
+		}
+	}
 	v, ctx := a.viewerFor(r)
-	folders, err := a.deps.Store.LibraryFolders(ctx, id, v)
+	folders, err := a.deps.Store.LibraryFolders(ctx, id, depth, v)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "not_found", "library "+chi.URLParam(r, "id")+" not found", false)
@@ -998,11 +1019,13 @@ func (a *app) listItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, offset := parsePagination(r)
-	// The facet filter trio minus `status` (browse-scale 3.2): on /items the
-	// `status` param NAME is pinned to the enrichment-lifecycle filter, so
-	// facet-status composes on /series only; genre/kind add conjunctively.
-	facets := parseFacetFilters(r)
-	facets.status = ""
+	// The facet filter vocabulary minus `status`: on /items the `status`
+	// param NAME is pinned to the enrichment-
+	// lifecycle filter, so facet-status composes on /series only — the pin
+	// survives the vocabulary form; every other declared param adds
+	// conjunctively, unknown params stay ignored.
+	facets := parseFacetFilters(r, a.facetVocab(id))
+	delete(facets, "status")
 	// 6.2 viewer scope — see getLibrary: an invisible library contributes
 	// nothing (the visibility-conjunct read is empty before any filter runs).
 	v, ctx := a.viewerFor(r)
@@ -1033,10 +1056,10 @@ func (a *app) listItems(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error(), true)
 		return
 	}
-	// Facet filters (browse-scale 3.2): id sets resolved cmd-side, the
+	// Facet filters: id sets resolved cmd-side, the
 	// intersection applied in Go; an unknown value → empty set → 200 empty.
 	if facets.any() {
-		_, iids, ok := a.facetIDSet(ctx, w, id, facets.genre, facets.kind, "")
+		_, iids, ok := a.facetIDSet(ctx, w, id, facets)
 		if !ok {
 			return
 		}
@@ -1091,8 +1114,8 @@ func (a *app) listItems(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, itemsResponse{Items: dtos})
 }
 
-// listLibraries: store.ListLibraries → librariesResponse (pure delegation,
-// INV1) over ALL configured scan roots (AC-3); the store returns a non-nil
+// listLibraries: store.ListLibraries → librariesResponse (pure delegation)
+// over ALL configured scan roots; the store returns a non-nil
 // empty slice, so the wire carries {"items":[]} not null.
 //
 // @Summary      List scan libraries
@@ -1378,7 +1401,7 @@ func (a *app) listSeries(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", bad, false)
 		return
 	}
-	facets := parseFacetFilters(r)
+	facets := parseFacetFilters(r, a.facetVocab(id))
 	// 6.2 viewer scope — see getLibrary: an invisible library contributes
 	// nothing (the visibility-conjunct read is empty before any filter runs).
 	v, ctx := a.viewerFor(r)
@@ -1387,11 +1410,12 @@ func (a *app) listSeries(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error(), true)
 		return
 	}
-	// Facet filters (browse-scale 3.2): id sets resolved cmd-side, the
-	// intersection applied in Go (facetFilter keeps fetched order, so both
-	// sorts compose); an unknown value → empty set → 200 empty.
+	// Facet filters: id sets
+	// resolved cmd-side, the intersection applied in Go (facetFilter keeps
+	// fetched order, so both sorts compose); an unknown value → empty set →
+	// 200 empty.
 	if facets.any() {
-		sids, _, ok := a.facetIDSet(ctx, w, id, facets.genre, facets.kind, facets.status)
+		sids, _, ok := a.facetIDSet(ctx, w, id, facets)
 		if !ok {
 			return
 		}
@@ -1748,6 +1772,7 @@ func toLibraryDTO(l store.Library) libraryDTO {
 		DisplayName:       l.DisplayName,
 		Description:       l.Description,
 		StreamsEnabled:    l.StreamsEnabled,
+		Restricted:        l.Restricted,
 		NamingGroupStyle:  l.NamingGroupStyle,
 		NamingElementName: l.NamingElementName,
 	}

@@ -16,7 +16,9 @@ Every metadata_source plugin SHALL write its human-readable media data into
 its own `sources.<plugin_id>` namespace using the convention field names,
 identical across sources. Series/film documents SHALL use: `title` (object
 carrying optional `romaji` and `russian`), `description`, `genres` (array),
-`score`, `kind`, `status`, `episodes`, `aired_on`, `poster`, `url`. Episode
+`score`, `kind`, `status`, `episodes`, `aired_on`, `poster`, `url`, and
+`studio` (a string naming the producing studio, label, or publisher — a fact
+key like the others, present only when the upstream provides it). Episode
 documents SHALL use `title` (the episode's own name) and `description` (the
 episode's own summary) — the episode's own data only; show-level metadata
 stays on the series document (the serial-library rule is unchanged). Every
@@ -36,26 +38,12 @@ genres, score, kind, status, episodes, aired_on, poster, and url under
 sources.shikimori, and an upstream value that is missing leaves its field
 absent rather than empty
 
-<!-- wf:probe id=45686cc316939b34 -->
-```bash
-set -e
-go test ./plugins/shikimori -run TestConvert
-```
-<!-- /wf:probe -->
-
 #### Scenario: cast entries carry name with optional role and portrait
 
 - **WHEN** the roles payload pairs characters with their voice actors
 - **THEN** the namespace cast array carries one entry per character — name
 the character, role the free-text voice actor credit, photo_url the character
 portrait — and a character with no voice actor carries name alone
-
-<!-- wf:probe id=14fcc2325ac68199 -->
-```bash
-set -e
-go test ./plugins/shikimori -run TestConvert
-```
-<!-- /wf:probe -->
 
 #### Scenario: An episode document's own fields surface as the episode block
 
@@ -65,25 +53,28 @@ description and the element is served
 from that namespace, and an episode document carrying neither serves no
 episode block
 
-<!-- wf:probe id=3d32e54aab6446f0 -->
-```bash
-set -e
-go test ./internal/api -run TestMetadataProjection
-```
-<!-- /wf:probe -->
-
 ### Requirement: Group-integrity merge by chain priority
 Convention groups — the synopsis group (a `description` with its `genres`,
-`score`, `kind`, `status`, `episodes`, and `aired_on` facts), the cast group
-(`cast`), and the episode group (`title` with `description` on an episode
-document) — SHALL resolve WHOLE from the FIRST effectively-enabled source in
-the module's gate-resolved chain whose namespace carries the group; consumers
-SHALL never combine members of one group from different sources. The library
-surfaces SHALL carry the gate-resolved chain as an additive `source_chain`
-list (`{id, enabled}` pairs in chain order, the same priority machine as
-title_sources) so resolution order is served data, never document key order.
-A group its winning namespace carries only partially SHALL serve with just
-the members that namespace has.
+`score`, `kind`, `status`, `episodes`, `aired_on`, and `studio` facts), the
+cast group (`cast`), the episode group (`title` with `description` on an
+episode document), and the facts group — SHALL resolve WHOLE from the FIRST
+effectively-enabled source in the module's gate-resolved chain whose
+namespace carries the group; consumers SHALL never combine members of one
+group from different sources. The facts group's carrier test is ANY fact key
+(`genres`, `score`, `kind`, `status`, `episodes`, `aired_on`, `studio`): it
+resolves WHOLE from the first effectively-enabled namespace carrying at
+least one fact key, independent of `description` — a namespace carrying
+facts but no description wins the facts group, its members are exactly that
+namespace's fact keys (an honest partial), and `description` plays no role
+in the facts carrier test. The facts group serves as the additive `facts`
+member of the served metadata block, naming its winning namespace; a
+document whose facts winner is also the synopsis winner serves the same
+fact values under both members. The library surfaces SHALL carry the
+gate-resolved chain as an additive `source_chain` list (`{id, enabled}`
+pairs in chain order, the same priority machine as title_sources) so
+resolution order is served data, never document key order. A group its
+winning namespace carries only partially SHALL serve with just the members
+that namespace has.
 
 #### Scenario: The first chain source carrying the group wins whole
 
@@ -93,13 +84,6 @@ the chain orders the first before the second
 with ITS facts riding along, and no member of the second namespace appears
 in the served group
 
-<!-- wf:probe id=b138c9d1b7c48bee -->
-```bash
-set -e
-go test ./internal/api -run TestMetadataProjection
-```
-<!-- /wf:probe -->
-
 #### Scenario: The served chain is the gate-resolved order
 
 - **WHEN** the library surfaces answer for a library whose module binds its
@@ -107,25 +91,11 @@ sources in a known order with one source gate-muted
 - **THEN** the presentation's source_chain lists every bound source in chain
 order and the muted one carries enabled false
 
-<!-- wf:probe id=8dd8ab3215581b83 -->
-```bash
-set -e
-go test ./internal/api -run TestSourceChainPresentation
-```
-<!-- /wf:probe -->
-
 #### Scenario: A gate-disabled source never wins a group
 
 - **WHEN** the chain's first source is gate-disabled and a later
 effectively-enabled namespace carries the group
 - **THEN** the later enabled namespace wins the group
-
-<!-- wf:probe id=f905406dccf9b5b4 -->
-```bash
-set -e
-go test ./internal/api -run TestMetadataProjection
-```
-<!-- /wf:probe -->
 
 #### Scenario: A group serves with only the members its winner carries
 
@@ -134,21 +104,42 @@ genres while a later namespace in the chain carries genres
 - **THEN** the served synopsis group carries no genres rather than the later
 namespace's
 
-<!-- wf:probe id=071722692df7dc5b -->
-```bash
-set -e
-go test ./internal/api -run TestMetadataProjection
-```
-<!-- /wf:probe -->
+#### Scenario: A facts-only namespace resolves the facts group
+
+- **WHEN** an element's document carries no description in any
+effectively-enabled namespace, and its first effectively-enabled namespace
+carries studio and aired_on
+- **THEN** the served metadata block carries a facts member holding exactly
+that namespace's studio and aired_on and naming it as the winner — and no
+about block (facts alone never claim the synopsis group)
+
+#### Scenario: The first fact-carrying namespace wins the facts group whole
+
+- **WHEN** two effectively-enabled namespaces both carry fact keys — the
+first carrying only studio, a later one carrying genres and aired_on — and
+the chain orders the first before the second
+- **THEN** the served facts member carries only the first namespace's
+studio, never the later namespace's genres or aired_on
+
+#### Scenario: The serial facts winner coincides with the synopsis winner
+
+- **WHEN** a serial document's earlier namespaces carry identity fields
+without any fact key and a later namespace carries both a description and
+the fact keys
+- **THEN** the served facts member's values equal the about block's fact
+values byte-for-byte, and the serial's served surfaces change only by the
+additive facts member
 
 ### Requirement: Honest absence
 When no effectively-enabled source namespace carries a convention group, the
 served element SHALL omit that group entirely — the served metadata block
-carries no empty about object, no empty cast array, and no empty episode
-object. Provenance for served convention fields SHALL stay readable from the
-stored document's existing per-field `_provenance` (no new provenance
-machine); the served block names the winning namespace so the footer's
-who-wrote-what stays traceable.
+carries no empty about object, no empty cast array, no empty episode object,
+and no empty facts object. A namespace carrying no fact key claims nothing:
+it is skipped for the facts group, never materializes an empty facts member.
+Provenance for served convention fields SHALL stay readable from the stored
+document's existing per-field `_provenance` (no new provenance machine); the
+served block names the winning namespace so the footer's who-wrote-what stays
+traceable.
 
 #### Scenario: No carrier means no block
 
@@ -157,12 +148,11 @@ fields in any effectively-enabled namespace
 - **THEN** the served element carries none of the about, cast, or episode
 blocks
 
-<!-- wf:probe id=36bd6a49704920f7 -->
-```bash
-set -e
-go test ./internal/api -run TestMetadataProjection
-```
-<!-- /wf:probe -->
+#### Scenario: No fact carrier means no facts member
+
+- **WHEN** an element's document carries no fact key in any
+effectively-enabled namespace (identity fields only)
+- **THEN** the served metadata block carries no facts member
 
 ### Requirement: Consumers resolve convention groups through the served projection
 The SPA's convention-group consumers SHALL read the served metadata blocks
@@ -208,3 +198,20 @@ set -e
 go test ./internal/itest -run TestQAMediaDataJoint
 ```
 <!-- /wf:probe -->
+
+### Requirement: Cast entries usable to facet consumers
+Facet-side consumers extracting cast names for counts and filters SHALL
+count only cast entries that are objects carrying a non-empty string `name` —
+an entry that is not an object, or carries no usable `name`, floors to
+absent for that entry alone: the count never errors, never fabricates a
+value, and the remaining conforming entries count untouched. The served cast
+block itself stays verbatim (the usable-value test is the consumer's, never a
+rewrite of the served data).
+
+#### Scenario: Non-conforming cast entries floor to absent
+
+- **WHEN** a namespace's cast array carries an object entry naming a person,
+a bare-string entry, and an object entry without a name
+- **THEN** facet counting serves one value — the named person — and floors
+the other two entries without erroring the count or fabricating values, and
+the served cast block still carries all three entries verbatim

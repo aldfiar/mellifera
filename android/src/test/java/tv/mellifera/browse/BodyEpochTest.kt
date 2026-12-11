@@ -95,9 +95,7 @@ class BodyEpochTest {
         override suspend fun facets(libraryId: Long): FacetsResponse = serve("facets:$libraryId")
         override suspend fun series(
             libraryId: Long,
-            genre: String?,
-            kind: String?,
-            status: String?,
+            facetParams: Map<String, String>,
         ): SeriesListResponse = serve("series:$libraryId")
 
         override suspend fun items(

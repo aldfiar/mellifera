@@ -79,10 +79,10 @@ func TestSeriesNameChains(t *testing.T) {
 // TestItemNameChains pins the ITEM chain's tier ORDER (display-naming D-2) —
 // override > composed element name (facts joined to the resolved series,
 // rendered through the active template) > the config-driven walk over the
-// item's OWN namespaces > _view.title.value verbatim > "". The detailed
-// floor shapes (unresolved/tombstoned series, mistyped walk entries, number
-// passthrough, empty walk inputs) are TestItemDisplayNamePrecedence's table;
-// this is the chain-order joint.
+// item's OWN namespaces > _view.title.value verbatim > the relative path's
+// last file segment > "". The detailed floor shapes (unresolved/tombstoned
+// series, mistyped walk entries, number passthrough, empty walk inputs) are
+// TestItemDisplayNamePrecedence's table; this is the chain-order joint.
 func TestItemNameChains(t *testing.T) {
 	src := func(ids ...string) []TitleSourceBinding {
 		bindings := make([]TitleSourceBinding, len(ids))
@@ -106,6 +106,9 @@ func TestItemNameChains(t *testing.T) {
 	}
 	item := func(doc string) store.Item {
 		return store.Item{RelativePath: "Атланта (2016)/E01.mkv", Document: json.RawMessage(doc)}
+	}
+	itemPathless := func(doc string) store.Item {
+		return store.Item{RelativePath: "", Document: json.RawMessage(doc)}
 	}
 	// Every tier's fact at once: the join facts (composed), the item's OWN
 	// walk title, and the _view floor.
@@ -138,9 +141,14 @@ func TestItemNameChains(t *testing.T) {
 			t.Fatalf("_view floor lost: got %q", got)
 		}
 	})
-	t.Run("empty_floor_when_nothing_resolves", func(t *testing.T) {
-		if got := n.ItemName(item(`{"ffprobe":{}}`), ""); got != "" {
-			t.Fatalf("the chain must floor to \"\": got %q", got)
+	t.Run("file_segment_floor_when_nothing_resolves", func(t *testing.T) {
+		// The repro: a sources-free, _view-less doc over a pathed item —
+		// "" on the pre-floor chain, the file segment now.
+		if got := n.ItemName(item(`{"ffprobe":{}}`), ""); got != "E01.mkv" {
+			t.Fatalf("the chain must floor to the file segment: got %q", got)
+		}
+		if got := n.ItemName(itemPathless(`{"ffprobe":{}}`), ""); got != "" {
+			t.Fatalf("a pathless item must keep the empty floor: got %q", got)
 		}
 	})
 	t.Run("failed_join_floors_to_the_walk", func(t *testing.T) {
@@ -466,14 +474,15 @@ func TestItemNameTemplate(t *testing.T) {
 // (display-naming 2.3): title_override > composed element name (episode facts
 // + resolved series + template) > the config-driven title walk over the
 // item's OWN namespaces (plugin-title-enrichment — the floor for EVERY
-// failed composition, films included) > _view.title.value verbatim > "".
+// failed composition, films included) > _view.title.value verbatim > the
+// relative path's last file segment (pathless items keep "").
 // Includes the floor legs — film/tv/image paths (no facts -> no template ->
-// walk -> _view floor -> ""), unresolved-series and deleted-series floors
-// (never fabricated), the walk cases (object RU pick, string verbatim,
-// mistyped floors to _view, walk beats _view, number passthrough after a
-// failed walk, empty walk inputs byte-identical) — and the fixed-order
-// namespace iteration (serial-parser, then tv-parser, then sorted rest; Go
-// map order never leaks).
+// walk -> _view floor -> file segment -> ""), unresolved-series and
+// deleted-series floors (never fabricated), the walk cases (object RU pick,
+// string verbatim, mistyped floors to _view, walk beats _view, number
+// passthrough after a failed walk, empty walk inputs byte-identical) — and
+// the fixed-order namespace iteration (serial-parser, then tv-parser, then
+// sorted rest; Go map order never leaks).
 func TestItemDisplayNamePrecedence(t *testing.T) {
 	// One namer, one resolved series ("Атланта (2016)" -> parser title
 	// "Атланта", plus one tombstoned row), the module-default template, and
@@ -531,9 +540,11 @@ func TestItemDisplayNamePrecedence(t *testing.T) {
 			want: "Обложка альбома",
 		},
 		{
-			name: "empty_when_nothing_resolves",
+			// The repro shape: a sources-free, _view-less doc over a pathed
+			// item — "" on the pre-floor chain, the file segment now.
+			name: "file_segment_floor_when_nothing_resolves",
 			doc:  `{"ffprobe":{}}`,
-			want: "",
+			want: "E01.mkv",
 		},
 		{
 			name: "unresolved_series_floors_to_view",
@@ -604,8 +615,8 @@ func TestItemDisplayNamePrecedence(t *testing.T) {
 		noTmpl := n
 		noTmpl.ElementTmpl = ""
 		doc := `{"parsed":{"series_relative_path":"Атланта (2016)"},"sources":{"serial-parser":{"season":2,"episode":6}}}`
-		if got := noTmpl.ItemName(item(doc), ""); got != "" {
-			t.Fatalf("ItemName without template = %q, want the empty floor", got)
+		if got := noTmpl.ItemName(item(doc), ""); got != "E01.mkv" {
+			t.Fatalf("ItemName without template = %q, want the file-segment floor", got)
 		}
 	})
 	t.Run("empty_walk_inputs_byte_identical", func(t *testing.T) {

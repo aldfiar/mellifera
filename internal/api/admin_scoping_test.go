@@ -282,17 +282,17 @@ func TestAdminBindAdoptExplain(t *testing.T) {
 		if err := st.InsertWatched(ctx, itemA, lib, "", userOlder, uview); err != nil {
 			t.Fatalf("InsertWatched user A: %v", err)
 		}
-		if _, err := st.PutProgress(ctx, itemA, 250, access.LegacyDevice()); err != nil {
+		if _, err := st.PutProgress(ctx, itemA, 250, access.LegacyDevice([]int64{lib})); err != nil {
 			t.Fatalf("PutProgress legacy A: %v", err)
 		}
-		if err := st.InsertWatched(ctx, itemA, lib, "", userNewer, access.LegacyDevice()); err != nil {
+		if err := st.InsertWatched(ctx, itemA, lib, "", userNewer, access.LegacyDevice([]int64{lib})); err != nil {
 			t.Fatalf("InsertWatched legacy A: %v", err)
 		}
 		// Item B: the USER's rows are newer (they survive).
-		if _, err := st.PutProgress(ctx, itemB, 50, access.LegacyDevice()); err != nil {
+		if _, err := st.PutProgress(ctx, itemB, 50, access.LegacyDevice([]int64{lib})); err != nil {
 			t.Fatalf("PutProgress legacy B: %v", err)
 		}
-		if err := st.InsertWatched(ctx, itemB, lib, "", userOlder, access.LegacyDevice()); err != nil {
+		if err := st.InsertWatched(ctx, itemB, lib, "", userOlder, access.LegacyDevice([]int64{lib})); err != nil {
 			t.Fatalf("InsertWatched legacy B: %v", err)
 		}
 		if _, err := st.PutProgress(ctx, itemB, 75, uview); err != nil {
@@ -420,12 +420,13 @@ func TestAdminBindAdoptExplain(t *testing.T) {
 			t.Fatalf("chain mutes = %v, want {com.example.plex:true}", ex.ChainMutes)
 		}
 
-		// Ungranted library for a granted user: invisible, empty grant list.
+		// Ungranted library for a granted user: invisible, empty grant list,
+		// no floor marker (the row exists but is not restricted).
 		resp2 := doRequest(t, h, http.MethodGet, explainPath(uid, other), "", adminToken)
 		ex2 := decodeExplain(t, resp2)
 		resp2.Body.Close()
-		if ex2.Visible || len(ex2.GrantingGroups) != 0 {
-			t.Fatalf("explain ungranted = %+v, want visible:false, no granting groups", ex2)
+		if ex2.Visible || len(ex2.GrantingGroups) != 0 || ex2.RestrictedFloor {
+			t.Fatalf("explain ungranted = %+v, want visible:false, no granting groups, no floor marker", ex2)
 		}
 
 		// Empty-set user (in no group): invisible with [] facts — the
@@ -433,18 +434,51 @@ func TestAdminBindAdoptExplain(t *testing.T) {
 		resp3 := doRequest(t, h, http.MethodGet, explainPath(uidSolo, carried), "", adminToken)
 		ex3 := decodeExplain(t, resp3)
 		resp3.Body.Close()
-		if ex3.Visible || len(ex3.GrantingGroups) != 0 || len(ex3.VisibleLibraryIDs) != 0 {
+		if ex3.Visible || len(ex3.GrantingGroups) != 0 || len(ex3.VisibleLibraryIDs) != 0 || ex3.RestrictedFloor {
 			t.Fatalf("explain empty-set user = %+v, want invisible with empty facts", ex3)
 		}
 
 		// Unknown library: the live intersection cannot distinguish it from
 		// an uncarried grant — visible:false, empty grant list (never a 404;
-		// the explain mirrors the viewer's truth, D5's orphan law).
+		// the explain mirrors the viewer's truth, D5's orphan law). The row
+		// does not exist, so the floor marker stays false too.
 		resp4 := doRequest(t, h, http.MethodGet, explainPath(uid, 424242), "", adminToken)
 		ex4 := decodeExplain(t, resp4)
 		resp4.Body.Close()
-		if ex4.Visible || len(ex4.GrantingGroups) != 0 {
-			t.Fatalf("explain unknown library = %+v, want visible:false with empty grants", ex4)
+		if ex4.Visible || len(ex4.GrantingGroups) != 0 || ex4.RestrictedFloor {
+			t.Fatalf("explain unknown library = %+v, want visible:false with empty grants, no floor marker", ex4)
+		}
+
+		// Granted-but-restricted (the floor law): the grant rows survive the
+		// flag, the resolved set drops the library — the answer names the
+		// carrying groups AND the restricted-floor marker, never the false
+		// empty-grant answer.
+		if _, err := st.DB().ExecContext(ctx,
+			`UPDATE libraries SET restricted = 1 WHERE id = ?`, carried); err != nil {
+			t.Fatalf("restrict carried: %v", err)
+		}
+		resp5 := doRequest(t, h, http.MethodGet, explainPath(uid, carried), "", adminToken)
+		if resp5.StatusCode != http.StatusOK {
+			t.Fatalf("explain granted-but-restricted = %d, want 200", resp5.StatusCode)
+		}
+		ex5 := decodeExplain(t, resp5)
+		resp5.Body.Close()
+		if ex5.Visible || !ex5.RestrictedFloor || len(ex5.GrantingGroups) != 1 ||
+			ex5.GrantingGroups[0].GroupName != "Carry" || ex5.GrantingGroups[0].Position != 5 {
+			t.Fatalf("explain granted-but-restricted = %+v, want visible:false + [Carry at 5] + restricted_floor", ex5)
+		}
+
+		// Restricted but ungranted: the marker still answers WHY (the row
+		// exists) with an empty grant list — the floor, not a missing grant.
+		if _, err := st.DB().ExecContext(ctx,
+			`UPDATE libraries SET restricted = 1 WHERE id = ?`, other); err != nil {
+			t.Fatalf("restrict other: %v", err)
+		}
+		resp6 := doRequest(t, h, http.MethodGet, explainPath(uid, other), "", adminToken)
+		ex6 := decodeExplain(t, resp6)
+		resp6.Body.Close()
+		if ex6.Visible || !ex6.RestrictedFloor || len(ex6.GrantingGroups) != 0 {
+			t.Fatalf("explain restricted-ungranted = %+v, want visible:false + restricted_floor + empty grants", ex6)
 		}
 
 		// Refusals: missing / non-integer params 400, unknown user 404.

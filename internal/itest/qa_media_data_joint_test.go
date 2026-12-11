@@ -49,11 +49,14 @@
 //     show's about, and no cast block rides in,
 //   - item_carries_about_and_cast: a non-episode fixture item carrying the
 //     shikimori carriers serves about + cast naming shikimori,
-//   - no_carrier_serves_nothing: a document whose namespaces carry only
-//     ride-along facts (no description, no cast, no episode fields) serves NO
-//     metadata key at all — honest absence on the wire — and the untouched
-//     REAL episode item (a pipeline-produced document; no episode-title
-//     writer exists yet) serves none either.
+//   - no_carrier_serves_nothing: a fixture whose shikimori namespace carries
+//     exactly the six ride-along fact keys (no description, no cast, no
+//     episode fields) serves EXACTLY the facts member — source naming
+//     shikimori plus the six members verbatim — and none of about/cast/
+//     episode: any fact key claims the facts member, description plays no
+//     role (honest partial). The untouched REAL episode item (a
+//     pipeline-produced document whose namespaces carry no fact keys) still
+//     serves none.
 //
 // The fixture documents ride in through the REAL store seam: the test process
 // opens the server's own SQLite file (store.Open is idempotent; WAL +
@@ -79,6 +82,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -809,10 +813,11 @@ func TestQAMediaDataJoint(t *testing.T) {
 	})
 
 	t.Run("no_carrier_serves_nothing", func(t *testing.T) {
-		// Every namespace present, NO convention carrier anywhere: facts
-		// alone (genres/score/kind/status/episodes/aired_on, a parser title)
-		// never claim a group (D8) — the wire omits the metadata key
-		// entirely, so the decoded map is nil.
+		// Every namespace present, no group carrier anywhere: the shikimori
+		// namespace carries exactly the six fact keys and no description —
+		// any fact key claims the facts member (description plays no role),
+		// so the serve carries EXACTLY {source + the six members verbatim}
+		// and none of about/cast/episode (honest partial).
 		if err := j.st.PutSeries(ctx, store.Series{
 			ModuleID:      "serial",
 			LibraryID:     j.lib,
@@ -833,16 +838,27 @@ func TestQAMediaDataJoint(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("put no-carrier fixture: %v", err)
 		}
+		want := map[string]any{
+			"facts": map[string]any{
+				"source":   qaMediaPlugin,
+				"genres":   []any{"Драма"},
+				"score":    float64(8.1),
+				"kind":     "tv",
+				"status":   "released",
+				"episodes": float64(24),
+				"aired_on": "2020-01-01",
+			},
+		}
 		for _, sr := range j.seriesList(t) {
 			if sr.RelativePath != "QA No Carrier S01" {
 				continue
 			}
-			if sr.Metadata != nil {
-				t.Errorf("no-carrier series list metadata = %v, want NONE on the wire (honest absence)", sr.Metadata)
+			if !reflect.DeepEqual(sr.Metadata, want) {
+				t.Errorf("no-carrier series list metadata =\n\t%#v\nwant\n\t%#v (the facts member alone — source attributed, honest partial)", sr.Metadata, want)
 			}
 			detail := j.seriesDetail(t, sr.ID)
-			if detail.Metadata != nil {
-				t.Errorf("no-carrier series detail metadata = %v, want NONE on the wire (honest absence)", detail.Metadata)
+			if !reflect.DeepEqual(detail.Metadata, want) {
+				t.Errorf("no-carrier series detail metadata =\n\t%#v\nwant\n\t%#v (the facts member alone — source attributed, honest partial)", detail.Metadata, want)
 			}
 		}
 		// The untouched REAL episode item — a pipeline-produced document with

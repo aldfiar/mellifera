@@ -1,0 +1,4 @@
+schema: lite
+created: 2026-12-01
+goal: a depth parameter on the folders endpoint (default 1, photos untouched) so
+  the adult grid mounts the folder chip lane with real disk-fidelity classes

@@ -13,21 +13,23 @@ import (
 	"github.com/mellifera/mellifera/internal/access"
 )
 
-// ResolveViewer resolves ONE user principal's per-request authority scope
-// (accounts design.md §2): the UNION of the user's groups' member
-// Collections intersected LIVE with the libraries table, chain mutes merged
-// MUTE-WINS on top (D8). isAdmin is the CALLER-passed ROLE fact — the
-// all-seeing access.Admin() comes back immediately, grants never queried.
-// A grant row whose library row is gone joins to nothing and is skipped
-// silently (orphan-tolerant, D5); a user in no group — or in groups with no
+// ResolveViewer resolves ONE user principal's per-request authority scope:
+// the UNION of the user's groups' member Collections intersected LIVE with
+// the non-restricted libraries, chain mutes merged MUTE-WINS on top.
+// isAdmin is the CALLER-passed ROLE fact — the all-seeing access.Admin()
+// comes back immediately, grants never queried. A grant row whose library
+// row is gone — or whose library is restricted — joins to nothing and is
+// skipped silently; the floor term rides the libraries JOIN (never a
+// WHERE), so a group whose grants are ALL floored still reaches this loop
+// and still merges its mutes. A user in no group — or in groups with no
 // live collections — resolves to the ZERO-VISIBLE access.User: an EMPTY
 // visible set (never the zero Viewer) with UserID carried so ledger writes
 // stamp the right slot; the store's fragment turns the empty set into
 // `1=0` — fail closed. A MALFORMED group doc skips that group's mutes
 // silently — a broken operator document must never break visibility.
-// Runtime-legacy collapse is DECIDED BY THE CALLER (design §1 —
-// viewerFor's HasUsers probe); this method always resolves the scoped
-// truth and performs no probe of its own.
+// Runtime-legacy collapse is DECIDED BY THE CALLER (the api layer's
+// HasUsers probe); this method always resolves the scoped truth and
+// performs no probe of its own.
 func (s *Service) ResolveViewer(ctx context.Context, userID int64, isAdmin bool) (access.Viewer, error) {
 	if isAdmin {
 		return access.Admin(), nil
@@ -35,14 +37,17 @@ func (s *Service) ResolveViewer(ctx context.Context, userID int64, isAdmin bool)
 
 	// ONE query drives both halves: the live union (gc.library_id surviving
 	// the libraries join) and per-group doc_json for the mute merge. The
-	// LEFT JOINs keep a group in the result even when it carries only
-	// orphaned grant rows (its mutes still count) or none at all.
+	// restricted floor rides the JOIN, not a WHERE: a restricted library's
+	// grant row joins NULL exactly like an orphaned one while the group row
+	// survives, so its mutes still count. The LEFT JOINs keep a group in
+	// the result even when it carries only floored or orphaned grant rows
+	// (its mutes still count) or none at all.
 	rows, err := s.st.DB().QueryContext(ctx, `
 SELECT g.id, l.id, g.doc_json
 FROM group_members gm
 JOIN groups g ON g.id = gm.group_id
 LEFT JOIN group_collections gc ON gc.group_id = gm.group_id
-LEFT JOIN libraries l ON l.id = gc.library_id
+LEFT JOIN libraries l ON l.id = gc.library_id AND l.restricted = 0
 WHERE gm.user_id = ?`, userID)
 	if err != nil {
 		return access.Viewer{}, fmt.Errorf("identity: resolve viewer user %d: %w", userID, err)
@@ -61,8 +66,8 @@ WHERE gm.user_id = ?`, userID)
 			return access.Viewer{}, fmt.Errorf("identity: resolve viewer scan user %d: %w", userID, err)
 		}
 		// libID is NULL for a group with no grant rows; the libraries join
-		// is NULL for an ORPHANED grant (library row gone) — both skip the
-		// union, both still contribute their group's doc below.
+		// is NULL for an ORPHANED or RESTRICTED grant — all skip the
+		// union, all still contribute their group's doc below.
 		if libID.Valid {
 			visible[libID.Int64] = struct{}{}
 		}
@@ -80,6 +85,37 @@ WHERE gm.user_id = ?`, userID)
 
 	mutes := mergeMutes(docs)
 	return access.User(userID, ids, mutes), nil
+}
+
+// ResolveDeviceViewer resolves the unbound-device scope: the LIVE set of
+// non-restricted library ids, returned as access.LegacyDevice(ids) — the
+// legacy-device clause rides this SELECT (`WHERE restricted = 0`), so a
+// restricted library drops out at resolution exactly as it does for a user
+// principal's grant union. A resolution error comes back whole for the
+// caller to fail closed on (the zero Viewer, same contract as
+// ResolveViewer's callers); a library-free server resolves the EMPTY set —
+// fail closed, never see-all.
+func (s *Service) ResolveDeviceViewer(ctx context.Context) (access.Viewer, error) {
+	rows, err := s.st.DB().QueryContext(ctx, `
+SELECT id FROM libraries WHERE restricted = 0`)
+	if err != nil {
+		return access.Viewer{}, fmt.Errorf("identity: resolve device viewer: %w", err)
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return access.Viewer{}, fmt.Errorf("identity: resolve device viewer scan: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return access.Viewer{}, fmt.Errorf("identity: resolve device viewer: %w", err)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return access.LegacyDevice(ids), nil
 }
 
 // mergeMutes merges the collected group documents' "mutes" MUTE-WINS: an

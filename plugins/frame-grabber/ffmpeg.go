@@ -16,15 +16,27 @@ import (
 // The grab knobs (serials-library D3; continue-nextup-media D-5): seek
 // min(300s, 50% of the probe-reported duration) — the "about 5 first
 // minutes" preview still for anything ≥10 min, while short files still
-// yield a frame (half their duration, never the tail); a bounded per-grab
-// deadline (mirrors the ffprobe/exiftool probeTimeout pattern). A Convert
-// query may carry an explicit seek_seconds (the stop-position re-grab),
-// which replaces the default and keeps the same duration clamp.
+// yield a frame (half their duration, never the tail); a per-grab deadline
+// whose BASE is grabTimeout (mirrors the ffprobe/exiftool probeTimeout
+// pattern), scaled by the probe-reported duration — grabTimeoutPerMinute
+// per whole elapsed probe minute, clamped at grabTimeoutMax — so long
+// files get proportionally longer to decode their frame. A Convert query
+// may carry an explicit seek_seconds (the stop-position re-grab), which
+// replaces the default and keeps the same duration clamp.
 const (
 	defaultSeek          = 300 * time.Second
 	grabTimeout          = 30 * time.Second
+	grabTimeoutPerMinute = 10 * time.Second
+	grabTimeoutMax       = 5 * time.Minute
 	seekDurationFraction = 0.5
+	maxConcurrentGrabs   = 1
 )
+
+// grabSlots serializes ffmpeg subprocess runs across the whole plugin process:
+// a heavy software decode saturates the CPU, so concurrent grabs multiply the
+// per-grab cost into the deadline cliff — one slot turns enrich-worker
+// concurrency into queueing, whatever the worker count.
+var grabSlots = make(chan struct{}, maxConcurrentGrabs)
 
 // grabFrame runs `ffmpeg -nostdin -ss <seek> -i <abs> -frames:v 1 -q:v 2 -y
 // <out>` (arg-slice ONLY, NEVER a shell — the paths are single arguments; a
@@ -39,6 +51,15 @@ func grabFrame(ctx context.Context, ffmpegPath, absPath, outPath string, seek, t
 	}
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return "create thumbs dir: " + err.Error()
+	}
+	// The bounded timeout bounds the ffmpeg RUN, not the queue wait, so the
+	// slot is acquired before the deadline context starts. A cancelled parent
+	// while waiting joins the "grab cancelled" path (the caller's hard-fail).
+	select {
+	case grabSlots <- struct{}{}:
+		defer func() { <-grabSlots }()
+	case <-ctx.Done():
+		return "grab cancelled"
 	}
 	pctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

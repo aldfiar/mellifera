@@ -40,8 +40,8 @@ func seedPlaybackItem(t *testing.T, st *store.Store, id string) {
 // resolve the item through a viewer-scoped GetItem BEFORE Deps.Playback/Play
 // runs — a hidden item is 404 not_found with the closure never invoked (no
 // descriptor, no media token, no enqueue — no mint on the hidden path), a
-// granted item plays exactly as before, and the legacy principals (env-admin,
-// unbound device) keep today's see-all posture.
+// granted item plays exactly as before, the env admin keeps the see-all
+// posture, and a device principal with nothing to resolve fails closed.
 func TestPlaybackPrecheckHidden(t *testing.T) {
 	st := openAPIStore(t)
 	ctx := context.Background()
@@ -197,21 +197,25 @@ func TestPlaybackPrecheckHidden(t *testing.T) {
 		}
 	})
 
-	t.Run("unbound_device_keeps_legacy_see_all", func(t *testing.T) {
-		// RoleClient with NO injected viewer: viewerFor lands on the
-		// LegacyDevice scope (nil Identity, no binding yet) — today's explicit
-		// see-all, so the other library's item still plays.
+	t.Run("unbound_device_without_identity_fails_closed", func(t *testing.T) {
+		// RoleClient with NO injected viewer and NO identity service: there
+		// is nothing to resolve the device set with — the zero Viewer hides
+		// both items (hidden ≡ unknown), the precheck 404s, and neither the
+		// descriptor closure nor a media token ever runs.
 		h := precheckRouter(principalInjector(RoleClient))
 		for _, id := range []string{granted, hidden} {
 			pbCalls = 0
 			resp := doRequest(t, h, http.MethodGet, "/api/v1/items/"+id+"/playback", "", adminToken)
-			if resp.StatusCode != http.StatusOK {
+			if resp.StatusCode != http.StatusNotFound {
 				resp.Body.Close()
-				t.Fatalf("device GET %s status = %d, want 200", id, resp.StatusCode)
+				t.Fatalf("device GET %s status = %d, want 404 (fail closed)", id, resp.StatusCode)
 			}
 			resp.Body.Close()
-			if pbCalls != 1 {
-				t.Fatalf("device GET %s: descriptor closure ran %d times, want 1", id, pbCalls)
+			if ck := resp.Cookies(); len(ck) != 0 {
+				t.Fatalf("device GET %s cookies = %v, want none — no media token may be minted", id, ck)
+			}
+			if pbCalls != 0 {
+				t.Fatalf("device GET %s: descriptor closure ran %d times on the fail-closed path, want 0", id, pbCalls)
 			}
 		}
 	})

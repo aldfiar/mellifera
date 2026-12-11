@@ -262,6 +262,36 @@ func stoppableIDs(pluginIDs []string, loadedCaps map[string][]string) []string {
 	return ids
 }
 
+// projectFacets renders one library's browse.Facet set into the api
+// parallel-slice wire: each served key maps to its declared param through
+// the library's declaration; a key outside the current declaration — a
+// stale aggregate between a declaration PUT and the rebuild — maps to ""
+// (honest absence on the wire). ONE projection for both serve closures, so
+// the RAM aggregates and the folder-scoped counts ride the identical wire
+// law.
+func projectFacets(fs []browse.Facet, paramFor func(int64) map[string]string, libraryID int64) ([]string, []string, [][]string, [][]int) {
+	paramToKey := paramFor(libraryID)
+	keyToParam := make(map[string]string, len(paramToKey))
+	for p, k := range paramToKey {
+		keyToParam[k] = p
+	}
+	keys := make([]string, len(fs))
+	params := make([]string, len(fs))
+	values := make([][]string, len(fs))
+	counts := make([][]int, len(fs))
+	for i, f := range fs {
+		keys[i] = f.Key
+		params[i] = keyToParam[f.Key]
+		values[i] = make([]string, len(f.Values))
+		counts[i] = make([]int, len(f.Values))
+		for j, v := range f.Values {
+			values[i][j] = v.Value
+			counts[i][j] = v.Count
+		}
+	}
+	return keys, params, values, counts
+}
+
 func main() {
 	cfg := loadConfig()
 
@@ -386,8 +416,8 @@ func main() {
 		// FetchGate (enrichment D-5 — box 2.2's injection point): the
 		// per-plugin outbound pacing gate; nil would mean unpaced.
 		Enrich: enrich.Deps{Store: st, Modules: reg, Plugins: mgr, FetchGate: enrich.NewFetchGate(),
-			// RequiredSecrets (tmdb-enrichment D2/D4 — box 2.4's threading):
-			// the plugin-declared secret NAMES; values resolve against the
+			// RequiredSecrets: the plugin-declared secret NAMES; values resolve
+			// against the
 			// binding's Options JSON, never through it.
 			RequiredSecrets: mgr.RequiredSecrets,
 			// Adopt (tombstone-lifecycle D4): the enrich settle fires identity
@@ -452,7 +482,7 @@ func main() {
 	enrichQueue = enrich.NewQueue(scanDeps.Enrich, cfg.enrich)
 	fatalOn(enrichQueue.Start(ctx), "start enrich queue")
 
-	// Browse index service (browse-scale D2/D4): the RAM read model over
+	// Browse index service: the RAM read model over
 	// newBrowseWiring's closures — built BEFORE the scan Notify closure and
 	// api.New (INV2 — api never imports browse). Nothing runs here: the
 	// janitor's boot pass warms it, its tick reconciles, the pokes ride the
@@ -466,7 +496,7 @@ func main() {
 	// queue's derive/feeder outlives the HTTP request — otherwise the feeder
 	// would abort the moment the scan handler returns and never drain
 	// (INV-context-shared: SIGINT/SIGTERM cancels pool + server together).
-	// Scan-complete fan-out (browse-scale D4): rows and updated_at both moved,
+	// Scan-complete fan-out: rows and updated_at both moved,
 	// so the poke runs the browse pass at once instead of waiting out the tick
 	// (non-blocking, capacity-1 — a scan burst coalesces).
 	scanDeps.Notify = func(_ context.Context, libraryID int64) {
@@ -653,17 +683,17 @@ func main() {
 		OnParsersChanged: func(_ context.Context, libraryID int64) {
 			enrichQueue.Notify(ctx, libraryID)
 		},
-		// Source-gate wake (plugin-title-enrichment) + gate-flip fan-out
-		// (browse-scale D4): a gate flip changes the composition chain with
-		// zero row writes — poke at once, don't wait out the tick (Q4 ruled
-		// the poke free). PROCESS ctx substituted (the scanDeps.Notify
+		// Source-gate wake (plugin-title-enrichment) + gate-flip fan-out:
+		// a gate flip changes the composition chain with
+		// zero row writes — poke at once, don't wait out the tick (the
+		// poke is free). PROCESS ctx substituted (the scanDeps.Notify
 		// detachment).
 		OnSourceGateChanged: func(_ context.Context, libraryID int64) {
 			enrichQueue.Notify(ctx, libraryID)
 			browseSvc.Wake()
 		},
-		// Browse-scale serve closures (D3/D7 — the cmd-built seams api cannot
-		// import browse for, INV2): ranked search hit ids, facet aggregates
+		// Browse serve closures (the cmd-built seams api cannot
+		// import browse for): ranked search hit ids, facet aggregates
 		// projected to the parallel-slice wire, FacetIDs through the SAME
 		// pass-built composer, and OnTitleChange poking the index (the poke
 		// supplies the latency, the epoch the correctness).
@@ -671,23 +701,24 @@ func main() {
 			hits := browseSvc.Search(query)
 			return hits.Series, hits.Items
 		},
-		LibraryFacets: func(libraryID int64) ([]string, [][]string, [][]int) {
-			fs := browseSvc.Facets(strconv.FormatInt(libraryID, 10))
-			keys := make([]string, len(fs))
-			values := make([][]string, len(fs))
-			counts := make([][]int, len(fs))
-			for i, f := range fs {
-				keys[i] = f.Key
-				values[i] = make([]string, len(f.Values))
-				counts[i] = make([]int, len(f.Values))
-				for j, v := range f.Values {
-					values[i][j] = v.Value
-					counts[i][j] = v.Count
-				}
-			}
-			return keys, values, counts
+		LibraryFacets: func(libraryID int64) ([]string, []string, [][]string, [][]int) {
+			return projectFacets(browseSvc.Facets(strconv.FormatInt(libraryID, 10)), browseW.FacetParams, libraryID)
 		},
-		FacetIDs: browseW.FacetIDs,
+		// FolderFacets rides the SAME projection: the folder-scoped counts
+		// serve the identical wire law the RAM aggregates do. A whole-walk
+		// failure floors to empty facets, never a 500 — counts are browsing
+		// aids (the composer floors its own per-page failures; this leg stays
+		// nil in practice).
+		FolderFacets: func(ctx context.Context, libraryID int64, pathPrefix string, topLevel bool) ([]string, []string, [][]string, [][]int) {
+			fs, err := browseW.FacetCounts(ctx, libraryID, pathPrefix, topLevel)
+			if err != nil {
+				slog.Warn("browse: folder facet count failed — serving empty chips", "library", libraryID, "error", err)
+				fs = []browse.Facet{}
+			}
+			return projectFacets(fs, browseW.FacetParams, libraryID)
+		},
+		FacetIDs:    browseW.FacetIDs,
+		FacetParams: browseW.FacetParams,
 		OnTitleChange: func(_ context.Context, _ string) {
 			browseSvc.Wake()
 		},
@@ -719,7 +750,7 @@ func main() {
 		// boot run + tick + the completion wake (notifyRecs, the watch
 		// detector's write side).
 		janitorTask{name: "recs", interval: recsInterval, wake: recsWake, fn: newRecsSweep(st, reg)},
-		// browse is the search-index task (browse-scale D4): boot-warm is the
+		// browse is the search-index task: boot-warm is the
 		// same Reconcile a tick runs; the wake's write side is browseSvc.Wake,
 		// poked by the fan-outs above and api's OnTitleChange seam.
 		janitorTask{
@@ -859,14 +890,13 @@ func loadConfig() config {
 		// Packaged-playback budget knob (D-9): GiB, default 32; 0 disables the
 		// cap — the knob can never accidentally evict everything.
 		orchBudgetGB: envInt("MELLIFERA_ORCH_BUDGET_GB", 32),
-		// Opt-in codec knob (D-2's env surface, default off — the locked
-		// default): false folds HEVC/AC-3 to direct_only, true makes them
-		// packable.
+		// Opt-in codec knob (the env surface, default off — the locked
+		// default): false folds HEVC and AC3 audio to direct_only, true makes
+		// them packable.
 		optInCodecs: envBool("MELLIFERA_STREAM_OPT_IN_CODECS", false),
-		// Transcode knob (default off — the
-		// locked default): gates ONLY the serve-and-ratchet arm — the
-		// capability-triggered transcode build — never the opt-in codec
-		// knob's remux packability.
+		// Transcode knob (default off — the locked default): gates ONLY the
+		// serve-and-ratchet arm — the capability-triggered transcode build —
+		// never the opt-in codec knob's remux packability.
 		streamTranscode:   envBool("MELLIFERA_STREAM_TRANSCODE", false),
 		adminToken:        adminToken,
 		baseScannerPath:   envOr("MELLIFERA_BASE_SCANNER", "bin/base-scanner"),
@@ -1117,7 +1147,7 @@ func newModulePresentationClosure(
 				pres.AddRefreshSource(id, src.Enabled)
 			}
 		}
-		// source_chain (media-data-convention D6, additive): every bound
+		// source_chain (additive): every bound
 		// metadata source in CHAIN order with its gate-resolved verdict —
 		// a muted source rides WITH enabled=false (the api projection must
 		// see the mute to skip the source). Not the filtered refresh walk.
@@ -1208,7 +1238,7 @@ func hasMetadataBinding(reg *module.Registry, pluginID string) bool {
 // newSearchClosure builds the api Deps.SearchSource seam (identify-match-
 // override): a live read on the request ctx (a search notifies nothing);
 // validation mirrors newReenrichClosure. The dormant-source sentinel
-// (tmdb-enrichment D3 — INV2) re-wraps into the api-local twin (503).
+// re-wraps into the api-local twin (503).
 func newSearchClosure(
 	q *enrich.Queue, reg *module.Registry, loadedPlugins map[string][]string,
 ) func(context.Context, string, string, string) ([]map[string]any, error) {
@@ -1227,7 +1257,7 @@ func newSearchClosure(
 // newIdentifyClosure builds the api Deps.IdentifySeries seam (identify-match-
 // override): the picked anchor rides the PROCESS ctx (the scanDeps.Notify
 // detachment); validation BEFORE any write; the dormant-source sentinel
-// (tmdb-enrichment D3, INV2) → the api-local twin (503).
+// → the api-local twin (503).
 func newIdentifyClosure(
 	procCtx context.Context, reg *module.Registry, q *enrich.Queue,
 	loadedPlugins map[string][]string,

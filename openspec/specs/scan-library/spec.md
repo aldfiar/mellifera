@@ -21,16 +21,18 @@ below lives in `internal/{store,module,plugin,scan,api}`, `pkg/sdk`, and
 The API SHALL expose `POST /api/v1/libraries` (admin only) accepting
 `{module_id, root_path, display_name, description?}` — `description` is an
 optional human string defaulting to `""` — and returning the created library as
-`{id, module_id, root_path, display_name, description}`. The library DTO
-carried by every library-returning endpoint SHALL include `description`. The
-shipped validation posture is unchanged: `module_id` must be a seeded module,
+`{id, module_id, root_path, display_name, description, restricted}` with
+`restricted` additive and always false at creation (the flag is set only
+through PATCH). The library DTO
+carried by every library-returning endpoint SHALL include `description` and
+`restricted`. The shipped validation posture is unchanged: `module_id` must be a seeded module,
 `root_path` must pass the library-root path guard, and the store SHALL persist
 the description on the library row.
 
 #### Scenario: Create with and without a description
 
 - **WHEN** `POST /api/v1/libraries` is called with `description: "Seasonal shows"` and again without the field
-- **THEN** both calls create the library and return the DTO with the description persisted — `"Seasonal shows"` in the first case, `""` in the second
+- **THEN** both calls create the library and return the DTO with the description persisted — `"Seasonal shows"` in the first case, `""` in the second — and `restricted` false in both
 
 <!-- wf:probe id=a412a2004b1f0741 -->
 ```bash
@@ -165,8 +167,9 @@ scan completes.
 ### Requirement: Library update via the API
 
 The API SHALL expose `PATCH /api/v1/libraries/{id}` (admin only) accepting
-`{display_name?, description?}`: present fields update the library row and the
-response is 200 with the updated DTO; an absent/unknown id SHALL be 404
+`{display_name?, description?, restricted?}`: present fields update the library row and the
+response is 200 with the updated DTO — an absent `restricted` leaves the
+stored value unchanged (optional-field COALESCE, idempotent); an absent/unknown id SHALL be 404
 `not_found`; a body attempting to change `root_path` or `module_id` SHALL be
 rejected with 400 `bad_request` (identity is `(library_id, relative_path)` —
 moving a root re-identifies every item and is not an API operation); a non-
@@ -195,6 +198,11 @@ set -e
 go test ./internal/api -run TestLibraryPatchImmutable
 ```
 <!-- /wf:probe -->
+
+#### Scenario: The restricted flag toggles idempotently
+
+- **WHEN** `PATCH /api/v1/libraries/{id}` sets `restricted: true`, then patches again without the field, then sets `restricted: false`
+- **THEN** each response is 200 with the updated DTO, the value survives the absent-field patch unchanged, and the final read reports false — admin-only by the route group, and the visibility flip needs no restart
 
 ### Requirement: Library summary endpoint
 
@@ -229,12 +237,18 @@ go test ./internal/api -run TestLibrarySummary
 ### Requirement: Library folders endpoint
 
 The API SHALL expose `GET /api/v1/libraries/{id}/folders` (browse role group)
-returning `{folders:[{path, items}]}` — the distinct depth-1 relative-path
-prefixes (top-level files report `""`) with the number of items under each
-prefix, ordered by path. An unknown id SHALL be 404; an INVISIBLE library
-(outside the caller's visible set) SHALL ALSO be 404 `not_found` — hidden ≡
-unknown; a non-integer id SHALL be 400. The endpoint SHALL aggregate in SQL
-over the items table without loading documents.
+returning `{folders:[{path, items}]}` — the distinct relative-path prefixes
+(top-level files report `""`) with the number of items under each prefix,
+ordered by path. The optional `depth` query parameter SHALL be an integer,
+default 1: depth-N groups items under the first N segments of their relative
+path — a file shallower than the requested depth groups under all its folder
+segments (a loose `vr/x.mp4` file lands in the `vr` entry, never a singleton
+entry per file), and depth 1 keeps the first-segment law. A non-integer or
+negative depth SHALL fall back to 1; a depth above the cap SHALL clamp to the
+cap (5). An unknown id SHALL be 404; an INVISIBLE library (outside the
+caller's visible set) SHALL ALSO be 404 `not_found` — hidden ≡ unknown; a
+non-integer id SHALL be 400. The endpoint SHALL aggregate in SQL over the
+items table without loading documents.
 
 #### Scenario: Folders list depth-1 prefixes with counts
 
@@ -253,6 +267,21 @@ go test ./internal/api -run TestLibraryFolders
 
 - **WHEN** a scoped user calls the folders of a library their groups do not carry
 - **THEN** the answer is 404 `not_found` with the canonical error body — no path prefix, no count, no existence signal
+
+#### Scenario: Depth-2 groups second-level folders with the shallow-file rule
+
+- **WHEN** a library holds items under `vr/japan/`, `vr/stasyq/`, and loose `vr/*.mp4` files, and the endpoint is called with `depth=2`
+- **THEN** the response lists one entry per second-level prefix with its item count — `vr/japan`, `vr/stasyq` — and the loose files aggregate into the `vr` entry, never a singleton entry per file
+
+#### Scenario: An out-of-band depth falls back to the depth-1 law
+
+- **WHEN** the endpoint is called with `depth=abc` or `depth=-3`
+- **THEN** the response is the depth-1 aggregate — the same body the endpoint answers without the parameter — and a `depth=99` call answers the depth-5 aggregate
+
+#### Scenario: Photos depth-1 answers stay byte-identical
+
+- **WHEN** the endpoint is called without the parameter on a photos library seeded as before the change
+- **THEN** the response is byte-identical to the depth-1 aggregate the change replaced — same entries, same order, same counts
 
 ### Requirement: TV module seed v2
 
@@ -420,3 +449,28 @@ After a scanner stream ends in a confirmed clean completion, the pass SHALL swee
 
 - **WHEN** an offline root returns, a clean rescan self-heals the library's tombstoned items, and the artwork settle runs over its union
 - **THEN** the healed items' poster/artwork files are intact and serve again — the GC union read all rows explicitly while they sat tombstoned, so nothing was garbage-collected
+
+### Requirement: Restricted libraries are unknown to non-admin callers
+
+A library flagged `restricted` SHALL be invisible to every non-admin
+principal — its listing entry, direct routes (`GET /libraries/{id}`,
+`/summary`, `/folders`), items, and facets answer the same unknown family as
+any library outside the caller's visible set (404 / omitted / 200-empty —
+never 403, never a locked marker). The flag is media-type-blind (photo and
+video libraries gate identically) and composes with every already
+viewer-scoped read by construction — the caller's resolved visible set
+excludes restricted libraries, so no endpoint adds its own visibility
+check. Internal control-plane work is unaffected: scan, enrichment, and
+watch-scan run at System scope and MUST keep processing restricted
+libraries end-to-end (a restricted library enriches to ready while staying
+invisible to every device and non-admin user).
+
+#### Scenario: A restricted library vanishes for a user session
+
+- **WHEN** a user session (even one whose groups grant the library) lists libraries and calls the restricted library's summary, folders, and item listing
+- **THEN** the listing omits it, the direct answers are 404 `not_found` identical to an unknown id, and the item listing answers 200-empty — no 403, no count, no existence signal anywhere
+
+#### Scenario: A restricted library still enriches while invisible
+
+- **WHEN** a restricted library is scanned and enriched while a device token watches the served surfaces
+- **THEN** the library's items reach enrichment-ready server-side and every device-facing surface keeps showing nothing — internal processing and user-facing visibility are independent scopes
