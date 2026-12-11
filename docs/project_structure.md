@@ -1,10 +1,6 @@
 # Project Structure
 
-<<<<<<< HEAD
-<!-- wf:regen:stamp emitter=3 map_fp=composite:eacd1fa101167335caa9ca2a76c324a46178221e81f6fd7ff33603a50e3d42d5 -->
-=======
-<!-- wf:regen:stamp emitter=3 map_fp=composite:a4588faf30b41a96b38ce2bc1dcb37a62027d5aee5efa2d7238969bbde0495e7 -->
->>>>>>> feature/fix-hourly-repack-churn
+<!-- wf:regen:stamp emitter=3 map_fp=composite:8b1651de3e1e259e2871530d5cd5cc8971f54846d95c3aa71dfa85b16e42a3c8 -->
 
 <!-- wf:regen:annotations -->
 # Mellifera — Project Structure
@@ -1601,11 +1597,7 @@ mellifera/
 │   ├── prior-art.md
 │   ├── project_structure.md
 │   └── ui-roadmap.md
-<<<<<<< HEAD
-├── internal/            # 363 files
-=======
-├── internal/            # 360 files
->>>>>>> feature/fix-hourly-repack-churn
+├── internal/            # 365 files
 │   ├── access/        # 5 files
 │   │   ├── context.go
 │   │   ├── context_test.go
@@ -1788,11 +1780,7 @@ mellifera/
 │   │   ├── state_test.go
 │   │   ├── user.go
 │   │   └── users_test.go
-<<<<<<< HEAD
-│   ├── itest/         # 58 files
-=======
-│   ├── itest/         # 59 files
->>>>>>> feature/fix-hourly-repack-churn
+│   ├── itest/         # 60 files
 │   │   ├── externalstubbin/                        # 3 files
 │   │   │   ├── main.go
 │   │   │   ├── pluginsvc.go
@@ -1802,12 +1790,9 @@ mellifera/
 │   │   │       └── main.go
 │   │   ├── accounts_ac_matrix_test.go
 │   │   ├── accounts_joint_test.go
-<<<<<<< HEAD
-│   │   ├── capability_ratchet_joint_test.go
-=======
 │   │   ├── adult_gate_ac_matrix_test.go
+│   │   ├── capability_ratchet_joint_test.go
 │   │   ├── dynamic_filters_joint_test.go
->>>>>>> feature/fix-hourly-repack-churn
 │   │   ├── element_hermetic_e2e_test.go
 │   │   ├── element_parsers_test.go
 │   │   ├── eviction_joint_test.go
@@ -2004,13 +1989,8 @@ mellifera/
 │       │   └── openapi.yaml
 │       ├── dist/               # 3 files
 │       │   ├── assets/     # 2 files
-<<<<<<< HEAD
-│       │   │   ├── index-CW4FCRND.js
-│       │   │   └── index-NNOIqz9c.css
-=======
-│       │   │   ├── index-BG5tHpS1.js
-│       │   │   └── index-CoiO5pv9.css
->>>>>>> feature/fix-hourly-repack-churn
+│       │   │   ├── index-CoiO5pv9.css
+│       │   │   └── index-Do3fD89a.js
 │       │   └── index.html
 │       ├── apk.go
 │       ├── apk_test.go
@@ -2327,11 +2307,7 @@ mellifera/
 
 ## Generated artifacts
 
-<<<<<<< HEAD
-- `.tmp/.source_map.json` — source map (files=736; auto-built on miss/stale by `wf index` consumers)
-=======
-- `.tmp/.source_map.json` — source map (files=728; auto-built on miss/stale by `wf index` consumers)
->>>>>>> feature/fix-hourly-repack-churn
+- `.tmp/.source_map.json` — source map (files=739; auto-built on miss/stale by `wf index` consumers)
 - `.tmp/.project_context.json` — ABSENT (placeholder; context-derived fields unset — run /analyze)
 
 ## File Counts
@@ -2395,11 +2371,7 @@ mellifera/
 | cmd/ | 40 |
 | cmd/mellifera/ | 40 |
 | docs/ | 12 |
-<<<<<<< HEAD
-| internal/ | 363 |
-=======
-| internal/ | 360 |
->>>>>>> feature/fix-hourly-repack-churn
+| internal/ | 365 |
 | internal/access/ | 5 |
 | internal/api/ | 91 |
 | internal/api/testdata/ | 3 |
@@ -2410,11 +2382,7 @@ mellifera/
 | internal/browse/ | 7 |
 | internal/enrich/ | 43 |
 | internal/identity/ | 13 |
-<<<<<<< HEAD
-| internal/itest/ | 58 |
-=======
-| internal/itest/ | 59 |
->>>>>>> feature/fix-hourly-repack-churn
+| internal/itest/ | 60 |
 | internal/itest/externalstubbin/ | 3 |
 | internal/itest/testdata/ | 1 |
 | internal/itest/testdata/element-parser/ | 1 |
@@ -2462,15 +2430,9 @@ mellifera/
 | proto/mellifera/plugin/v1/ | 3 |
 | proto/mellifera/scanner/ | 3 |
 | proto/mellifera/scanner/v1/ | 3 |
-<<<<<<< HEAD
-| scripts/ | 2 |
+| scripts/ | 3 |
 | web/ | 140 |
 | web/src/ | 128 |
-=======
-| scripts/ | 3 |
-| web/ | 138 |
-| web/src/ | 126 |
->>>>>>> feature/fix-hourly-repack-churn
 | web/src/components/ | 62 |
 | web/src/components/admin/ | 2 |
 | web/src/components/manage/ | 5 |
