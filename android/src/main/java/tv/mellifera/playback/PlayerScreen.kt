@@ -177,7 +177,12 @@ private fun ActiveOverlay(playback: PlayerOrchestration) {
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 val key = event.nativeKeyEvent.toDpadKey() ?: return@onKeyEvent false
-                routePlayerKey(key, event.nativeKeyEvent.repeatCount, controls.isVisible)
+                routePlayerKey(
+                    key,
+                    event.nativeKeyEvent.repeatCount,
+                    controls.isVisible,
+                    inRange = activeSkip != null,
+                )
                     ?.let { onAction(it); true } ?: false
             },
     ) {

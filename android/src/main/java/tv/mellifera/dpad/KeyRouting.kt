@@ -16,14 +16,16 @@ val DpadKey.isDirectional: Boolean
 
 /**
  * The player key routing law (5.9), PURE: (key, hold repeatCount, controls
- * visibility) → action. The Compose overlay is a thin wrapper that maps
+ * visibility, skip range presenting) → action. The Compose overlay is a thin
+ * wrapper that maps
  * android.view.KeyEvent → [DpadKey] and executes the action against the
  * orchestration; every branch below is pinned by KeyRoutingTest.
  *
  * - Left/Right seek ∓/±10s, accelerating on hold (the native event's
  *   repeatCount feeds [seekStepMs] → ±30s → ±60s).
- * - Ok reveals the control layer on the first press, toggles play/pause
- *   once revealed.
+ * - Ok toggles play/pause while a skip range presents ([inRange] — the
+ *   activation wins, controls visibility aside); otherwise it reveals the
+ *   control layer on the first press and toggles play/pause once revealed.
  * - Back dismisses the controls; with them hidden it pauses (which flushes
  *   the stored position) then exits the player.
  * - PlayPause media keys toggle directly, controls visibility aside.
@@ -36,11 +38,16 @@ fun routePlayerKey(
     key: DpadKey,
     repeatCount: Int = 0,
     controlsShown: Boolean = false,
+    inRange: Boolean = false,
 ): PlayerKeyAction? = when (key) {
     DpadKey.Left -> PlayerKeyAction.Seek(-seekStepMs(repeatCount))
     DpadKey.Right -> PlayerKeyAction.Seek(seekStepMs(repeatCount))
     DpadKey.Ok ->
-        if (controlsShown) PlayerKeyAction.TogglePlay else PlayerKeyAction.ShowControls
+        when {
+            inRange -> PlayerKeyAction.TogglePlay
+            controlsShown -> PlayerKeyAction.TogglePlay
+            else -> PlayerKeyAction.ShowControls
+        }
     DpadKey.Back ->
         if (controlsShown) PlayerKeyAction.DismissControls else PlayerKeyAction.PauseExit
     DpadKey.PlayPause -> PlayerKeyAction.TogglePlay
