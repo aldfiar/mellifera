@@ -82,7 +82,7 @@ candidate.
 The sweep SHALL run as a janitor task whose passes are synchronous in the
 task's own goroutine at a locked cadence — one task's passes can never
 overlap — and each pass SHALL process at most ONE series. A pass SHALL
-decode at most two windows (head, tail) of at most the 300-second window
+decode at most two windows (head, tail) of at most the 300-second window plus the 15-second keyframe-seek slack
 length per episode for at most six picked episodes, with decoding
 restricted to a single thread, and each window decode SHALL run under its
 own timeout whose expiry is that window's failure path — a hung decode
