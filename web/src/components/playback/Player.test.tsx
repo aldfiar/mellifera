@@ -337,6 +337,90 @@ describe("Player — sections (click-to-seek)", () => {
   });
 });
 
+// The skip landing re-assert guard: a chip activation whose seek lands BACK
+// inside the skipped range (the player snapping to a keyframe inside it, a
+// stalled readout) is corrected past the end exactly once. The law the pins
+// walk: the activation's own seeking event cannot cancel the fresh guard, a
+// user seek always can, and a landing outside the armed range — past the
+// end-exclusive end or before the start — re-seeks nothing.
+describe("Player — skip landing re-assert guard", () => {
+  // One classified intro range 90–300: the chip activates at end + 0.5
+  // (300.5), the armed range is the whole 90–300.
+  const INTRO_DESCRIPTOR: PlaybackDescriptor = {
+    ...HLS_DESCRIPTOR,
+    sections: [{ kind: "chapter", start: 90, end: 300, title: "intro" }],
+  };
+
+  // activate — the chip's activation edge: playhead inside the range, the
+  // click, then the engine's own seeking event for the activation seek (the
+  // self-seek mark must swallow it — the fresh guard survives its own seek).
+  function activate(video: HTMLVideoElement): void {
+    video.currentTime = 100;
+    fireEvent.timeUpdate(video);
+    fireEvent.click(screen.getByTestId("skip-chip"));
+    expect(video.currentTime).toBe(300.5);
+    fireEvent.seeking(video);
+  }
+
+  it("re-seeks a landing back inside the range exactly once, then holds", () => {
+    renderPlayer(INTRO_DESCRIPTOR);
+    const video = theVideo();
+
+    activate(video);
+
+    // The landing: the playhead reads back INSIDE the armed range.
+    video.currentTime = 120;
+    fireEvent.timeUpdate(video);
+    expect(video.currentTime).toBe(300.5);
+
+    // A second stuck readout re-seeks nothing — the guard was one-shot.
+    video.currentTime = 150;
+    fireEvent.timeUpdate(video);
+    expect(video.currentTime).toBe(150);
+  });
+
+  it("a user seek within the window cancels the guard — no re-seek", () => {
+    renderPlayer(INTRO_DESCRIPTOR);
+    const video = theVideo();
+
+    activate(video);
+
+    // The user's own seek: an unmarked seeking event disarms the guard.
+    video.currentTime = 250;
+    fireEvent.seeking(video);
+
+    video.currentTime = 120;
+    fireEvent.timeUpdate(video);
+    expect(video.currentTime).toBe(120);
+  });
+
+  it("a landing past the end leaves no re-seek", () => {
+    renderPlayer(INTRO_DESCRIPTOR);
+    const video = theVideo();
+
+    activate(video);
+
+    video.currentTime = 305;
+    fireEvent.timeUpdate(video);
+    expect(video.currentTime).toBe(305);
+    // Still nothing within the window — the position never enters the range.
+    video.currentTime = 310;
+    fireEvent.timeUpdate(video);
+    expect(video.currentTime).toBe(310);
+  });
+
+  it("a landing before the start leaves no re-seek", () => {
+    renderPlayer(INTRO_DESCRIPTOR);
+    const video = theVideo();
+
+    activate(video);
+
+    video.currentTime = 50;
+    fireEvent.timeUpdate(video);
+    expect(video.currentTime).toBe(50);
+  });
+});
+
 describe("Player — progress reporting (PUT /progress)", () => {
   it("reports the position on pause, and on ended with completed: true (watched-states D3)", () => {
     renderPlayer(HLS_DESCRIPTOR);

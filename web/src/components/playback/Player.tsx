@@ -5,7 +5,7 @@ import Hls from "hls.js";
 import type { PlaybackDescriptor } from "@/lib/api";
 import { putProgress, sendPlaybackEvent } from "@/lib/api";
 import type { PlaybackEventMode, PlaybackEventPhase } from "@/lib/api";
-import { skipSections, type SkipKind } from "@/lib/skipSections";
+import { skipSections, SKIP_SEEK_PAST_SECONDS, type SkipKind } from "@/lib/skipSections";
 import SkipChip from "@/components/playback/SkipChip";
 import AutoNext from "@/components/playback/AutoNext";
 import ApkDownload from "@/components/ApkDownload";
@@ -73,6 +73,21 @@ function mediaErrorClass(error: MediaError | null): string {
   return MEDIA_ERROR_CLASSES[error.code] ?? "unknown";
 }
 
+// SKIP_REASSERT_WINDOW_MS — how long the skip landing guard stays armed:
+// an activation whose seek lands back inside the skipped range must be
+// corrected within this window; past it the guard disarms honestly (the
+// player settled where it is on purpose).
+const SKIP_REASSERT_WINDOW_MS = 2000;
+
+// SkipGuard — the armed landing-guard state: the range the activation
+// jumped past (containment needs both bounds — start inclusive, end
+// exclusive) plus the arm timestamp the window check reads.
+interface SkipGuard {
+  start: number;
+  end: number;
+  armedAtMs: number;
+}
+
 // PlayerError — the surfacing banner's content, lane-tagged so the two
 // lanes' wordings stay distinct (web-ui delta "Playback failure surfacing"):
 // the direct lane names the media error class, the hls lane carries
@@ -111,6 +126,14 @@ export default function Player(props: PlayerProps): ReactElement {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<InstanceType<typeof Hls> | null>(null);
   const reportedRef = useRef(0);
+  // The skip landing guard (one-shot, refs — never state, it drives no
+  // rendering): armed by a chip activation so a seek that lands BACK inside
+  // the skipped range — the player snapping to a keyframe inside it, a
+  // stalled readout — re-seeks past the end exactly once. skipSelfSeekRef
+  // marks the activation's own seeking event so the guard cannot cancel
+  // itself; any other seeking event is a user seek and cancels it.
+  const skipGuardRef = useRef<SkipGuard | null>(null);
+  const skipSelfSeekRef = useRef(false);
   const [error, setError] = useState<PlayerError | null>(null);
   // Playhead read for the overlay chip: `timeupdate` is the standard
   // position signal — the chip itself decides in-range rendering, no
@@ -190,6 +213,10 @@ export default function Player(props: PlayerProps): ReactElement {
       return;
     }
     reportedRef.current = 0;
+    // A stale guard never crosses a re-attach: fresh playback starts with
+    // no armed range (the ended-edge reset below is the same posture).
+    skipGuardRef.current = null;
+    skipSelfSeekRef.current = false;
     // A banner never outlives its attach: a repack (a different play_url
     // PATH) re-runs this effect and the surface starts clean (web-ui delta
     // "Playback failure surfacing" — banners clear on re-attach). A re-mint
@@ -368,6 +395,48 @@ export default function Player(props: PlayerProps): ReactElement {
     return () => video.removeEventListener("timeupdate", onTime);
   }, []);
 
+  // Skip landing guard enforcement — the seeking/timeupdate pair behind the
+  // refs above. A seeking event either consumes the activation's self-seek
+  // mark or cancels the guard (a user seek wins, always). A timeupdate
+  // landing inside the armed range within the window re-seeks past the
+  // range's end exactly ONCE: the guard disarms first, and the target sits
+  // outside the end-exclusive range, so the correction can never loop.
+  // Expiry is checked at readout — past the window the guard disarms
+  // without seeking.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) {
+      return;
+    }
+    const onSeeking = (): void => {
+      if (skipSelfSeekRef.current) {
+        skipSelfSeekRef.current = false;
+        return;
+      }
+      skipGuardRef.current = null;
+    };
+    const onTime = (): void => {
+      const guard = skipGuardRef.current;
+      if (!guard) {
+        return;
+      }
+      if (Date.now() - guard.armedAtMs >= SKIP_REASSERT_WINDOW_MS) {
+        skipGuardRef.current = null;
+        return;
+      }
+      if (video.currentTime >= guard.start && video.currentTime < guard.end) {
+        skipGuardRef.current = null;
+        video.currentTime = guard.end + SKIP_SEEK_PAST_SECONDS;
+      }
+    };
+    video.addEventListener("seeking", onSeeking);
+    video.addEventListener("timeupdate", onTime);
+    return () => {
+      video.removeEventListener("seeking", onSeeking);
+      video.removeEventListener("timeupdate", onTime);
+    };
+  }, []);
+
   // Ended edge tracking (watch-flow-polish 3.3): the video's ended event
   // opens the auto-next window; a replay (`play`) or a seek (`seeking` —
   // any seek clears the media element's ended state) closes it, so the card
@@ -405,8 +474,20 @@ export default function Player(props: PlayerProps): ReactElement {
   // the standard seek above, plus — credits ONLY (watched-states D3) — the
   // explicit-completion write at the jump position (the flag forces the
   // write past the floor-second dedupe). An intro skip is a pure seek: no
-  // write, no flag — NO other path sets the flag.
+  // write, no flag — NO other path sets the flag. The activation also arms
+  // the landing guard: the jump range is matched by kind and its exact end
+  // beat (the chip's seek target formula), held whole so a landing back
+  // inside it re-asserts past the end, and the seek itself is marked as
+  // self-seek so the engine's own seeking event cannot cancel the fresh
+  // guard. A sink call matching no range stays a bare seek — no guard.
   const handleSkip = (seconds: number, kind: SkipKind): void => {
+    const range = skipRanges.find(
+      (skip) => skip.kind === kind && skip.end + SKIP_SEEK_PAST_SECONDS === seconds,
+    );
+    if (range) {
+      skipSelfSeekRef.current = true;
+      skipGuardRef.current = { start: range.start, end: range.end, armedAtMs: Date.now() };
+    }
     seekTo(seconds);
     if (kind === "credits") {
       report(seconds, true);
