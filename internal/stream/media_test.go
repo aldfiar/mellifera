@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -243,10 +244,10 @@ func TestMediaToken(t *testing.T) {
 	})
 }
 
-// TestSections is the spec floor for the descriptor's sections projection (the
+// TestSections is the spec floor for the descriptor's chapter projection (the
 // sections half of box 2.5's Interface): stored ffprobe chapters project to
-// {kind:"chapter", start, end?, title?} ordered by start — and the marker kind
-// is never produced in v1.
+// {kind:"chapter", start, end?, title?} ordered by start — the marker kind
+// projects only from the stored markers namespace (TestMarkers).
 func TestSections(t *testing.T) {
 	s := &Service{Secret: []byte("k")}
 	doc := func(ffprobe map[string]any) map[string]any {
@@ -272,7 +273,7 @@ func TestSections(t *testing.T) {
 		}
 		for i, sec := range sections {
 			if sec["kind"] != SectionKindChapter {
-				t.Fatalf("section %d kind = %v, want %q (marker must never be produced in v1)", i, sec["kind"], SectionKindChapter)
+				t.Fatalf("section %d kind = %v, want %q (chapter-only input projects chapter sections)", i, sec["kind"], SectionKindChapter)
 			}
 		}
 		if sections[2]["end"] != 12.0 || sections[2]["title"] != "outro" {
@@ -379,6 +380,118 @@ func TestSections(t *testing.T) {
 					t.Fatalf("play URL token does not verify for the item: granted=%q err=%v", granted, err)
 				}
 			})
+		}
+	})
+}
+
+// TestMarkers is the spec floor for the marker projector (the stored markers
+// namespace, skip-detection): usable segments project to
+// {kind:"marker", start, end, title} with the title carrying the
+// classification, merged into the chapter list ordered by start; unusable
+// segments and out-of-vocabulary kinds drop, absent or unreadable namespaces
+// yield nothing, and the envelope's own fields (rule version, consensus
+// counts) never reach the wire.
+func TestMarkers(t *testing.T) {
+	s := &Service{Secret: []byte("k")}
+	markersDoc := func(segments ...map[string]any) map[string]any {
+		raw := make([]any, len(segments))
+		for i, seg := range segments {
+			raw[i] = seg
+		}
+		return map[string]any{"markers": map[string]any{"v": 1, "segments": raw}}
+	}
+	describe := func(doc map[string]any) []map[string]any {
+		_, _, _, sections, _, _, _, _, _ := s.Describe("it", doc, Caps{})
+		return sections
+	}
+
+	t.Run("absent_or_unreadable_namespace_yields_nothing", func(t *testing.T) {
+		if got := describe(map[string]any{}); got != nil {
+			t.Fatalf("sections = %v, want nil without markers", got)
+		}
+		if got := describe(map[string]any{"markers": "junk"}); got != nil {
+			t.Fatalf("sections = %v, want nil for an unreadable namespace", got)
+		}
+		if got := describe(map[string]any{"markers": map[string]any{"v": 1}}); got != nil {
+			t.Fatalf("sections = %v, want nil without a segments list", got)
+		}
+	})
+
+	t.Run("unusable_and_out_of_vocabulary_segments_drop", func(t *testing.T) {
+		got := describe(markersDoc(
+			map[string]any{"end": 100.0, "kind": "credits"},                     // no usable start
+			map[string]any{"start": "50", "end": 100.0, "kind": "credits"},      // string start
+			map[string]any{"start": 100.0, "end": 100.0, "kind": "credits"},     // end == start
+			map[string]any{"start": 100.0, "end": 50.0, "kind": "credits"},      // end < start
+			map[string]any{"start": 100.0, "end": 150.0, "kind": "recap"},       // out of vocabulary
+			map[string]any{"start": 100.0, "end": 150.0},                        // no kind
+			map[string]any{"start": 100.0, "end": 141.23456, "kind": "credits"}, // usable — survives
+		))
+		if len(got) != 1 {
+			t.Fatalf("sections = %v, want only the usable credits segment", got)
+		}
+		want := map[string]any{"kind": SectionKindMarker, "start": 100.0, "end": 141.235, "title": "credits"}
+		if !reflect.DeepEqual(got[0], want) {
+			t.Fatalf("section = %v, want %v (round3 precision, title = kind)", got[0], want)
+		}
+	})
+
+	t.Run("envelope_fields_never_project", func(t *testing.T) {
+		got := describe(markersDoc(map[string]any{"start": 0.0, "end": 90.0, "kind": "intro", "matches": 3}))
+		if len(got) != 1 {
+			t.Fatalf("sections = %v, want the one intro segment", got)
+		}
+		for _, key := range []string{"v", "matches"} {
+			if _, ok := got[0][key]; ok {
+				t.Fatalf("section = %v, %q must stay off the wire (audit/debug, never serving)", got[0], key)
+			}
+		}
+	})
+
+	t.Run("merged_with_chapters_ordered_by_start", func(t *testing.T) {
+		doc := markersDoc(
+			map[string]any{"start": 150.0, "end": 200.0, "kind": "credits"},
+			map[string]any{"start": 0.0, "end": 50.0, "kind": "intro"},
+		)
+		doc["ffprobe"] = map[string]any{"chapters": []any{
+			map[string]any{"start_time": "200", "end_time": "300", "tags": map[string]any{"title": "outro"}},
+			map[string]any{"start_time": "100", "end_time": "150", "tags": map[string]any{"title": "middle"}},
+		}}
+		got := describe(doc)
+		if len(got) != 4 {
+			t.Fatalf("sections = %v, want 4 (2 chapters + 2 markers)", got)
+		}
+		for i, want := range []struct {
+			kind, title string
+			start       float64
+		}{
+			{SectionKindMarker, "intro", 0},
+			{SectionKindChapter, "middle", 100},
+			{SectionKindMarker, "credits", 150},
+			{SectionKindChapter, "outro", 200},
+		} {
+			if got[i]["kind"] != want.kind || got[i]["title"] != want.title || got[i]["start"] != want.start {
+				t.Fatalf("section %d = %v, want kind %q title %q start %v (start-ordered mix)", i, got[i], want.kind, want.title, want.start)
+			}
+		}
+	})
+
+	t.Run("chapters_unchanged_by_marker_presence", func(t *testing.T) {
+		chapters := map[string]any{"chapters": []any{
+			map[string]any{"start_time": "5.5", "end_time": "9.25", "tags": map[string]any{"title": "middle"}},
+			map[string]any{"start_time": "0", "end_time": "5.5", "tags": map[string]any{"title": "intro"}},
+		}}
+		without := describe(map[string]any{"ffprobe": chapters})
+		with := describe(map[string]any{"ffprobe": chapters, "markers": map[string]any{
+			"v": 1, "segments": []any{map[string]any{"start": 100.0, "end": 150.0, "kind": "credits"}},
+		}})
+		if len(with) != len(without)+1 {
+			t.Fatalf("sections with markers = %v, want the chapter-only list plus one marker", with)
+		}
+		for i, sec := range without {
+			if !reflect.DeepEqual(with[i], sec) {
+				t.Fatalf("section %d = %v, want the chapter projection unchanged (%v)", i, with[i], sec)
+			}
 		}
 	})
 }

@@ -343,6 +343,19 @@ Packaged-playback verb split — the read half. `200 OK` via the
 token rides the `Set-Cookie` header — deliberately NEVER a body field.
 `404` for an unknown item.
 
+Additive marker sections (`skip-segments`, additive — existing clients keep
+working): beside the container-chapter projection, `sections` carries
+marker-kind sections projected from the stored detection envelope
+(`doc["markers"]`, `internal/segments`) — each usable segment renders
+`{ "kind": "marker", "start", "end", "title" }` with `title` carrying the
+classification, `intro` | `credits` (the closed vocabulary — a segment
+outside it, without a usable start, or with `end <= start` drops; the
+SPA classifies marker sections through its existing section lexicons, the
+skip chip). Stored facts only — never a re-probe: the envelope's own
+fields (the rule version `v`, the per-segment consensus `matches`) never
+project. A detected credits segment also floors the watched predicate when
+no chapter-kind credits classifies (chapter priority explicit).
+
 Additive `codecs` field (`playback-capability-gate`, additive — existing
 clients keep working): on an `hls` answer only, the RFC 6381 codec strings
 of the published pack — video first, then audio in rendition order.

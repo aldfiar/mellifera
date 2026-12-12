@@ -55,5 +55,7 @@
 //     log line or error message this package emits.
 //   - INV6 (fail-safe + purity): Classify and Describe are pure; degraded
 //     facts classify direct_only and project no sections; the marker section
-//     kind is never produced in v1.
+//     kind is produced only from the stored markers namespace (the sweep's
+//     detected segments — the one permitted producer), never from container
+//     chapters or client input.
 package stream

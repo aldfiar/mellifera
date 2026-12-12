@@ -1,0 +1,6 @@
+schema: lite
+created: 2026-12-11
+goal: "Episodes with chapter-less files (baked-in OP/ED/ad blocks) get skippable
+  segments: a janitor sweep detects repeated blocks per series, stores them in
+  doc[markers], the descriptor serves marker-kind sections, the SPA chip skips
+  them, and the watched floor consumes detected credits"

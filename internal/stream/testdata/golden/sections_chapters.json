@@ -1,5 +1,5 @@
 {
-  "note": "watch-flow-polish 4.1 golden joint: ONE fixture pins BOTH halves of the chapters-to-chip contract. Each vector carries a verbatim ffprobe chapters blob (the projector's production input — cmd/mellifera decodes the stored document with plain json.Unmarshal, so numbers are float64), the sections internal/stream/describe.go projectChapters MUST emit (the served descriptor shape), and the expected skip classification per section — intro | credits | null — that web/src/lib/skipSections.ts must reproduce. Go half: TestSectionsGolden (internal/stream/sections_golden_test.go). SPA half: sections_projection_golden (web/src/lib/skipSections.test.ts). A change on either side alone fails that side's suite.",
+  "note": "watch-flow-polish 4.1 golden joint: ONE fixture pins BOTH halves of the chapters-to-chip contract. Each vector carries a verbatim ffprobe chapters blob (the projector's production input — cmd/mellifera decodes the stored document with plain json.Unmarshal, so numbers are float64), the sections internal/stream/describe.go projectChapters MUST emit (the served descriptor shape), and the expected skip classification per section — intro | credits | null — that web/src/lib/skipSections.ts must reproduce. A vector may also carry an optional markers field — the stored markers envelope (skip detection) — whose marker-kind sections merge into the same descriptor list. Go half: TestSectionsGolden (internal/stream/sections_golden_test.go). SPA half: sections_projection_golden (web/src/lib/skipSections.test.ts). A change on either side alone fails that side's suite.",
   "vectors": [
     {
       "name": "served_lexicons_classify_both_languages",
@@ -103,6 +103,23 @@
       "expected_skip": ["intro"]
     },
     {
+      "name": "stored_markers_project_as_marker_sections",
+      "note": "the stored markers envelope (doc[\"markers\"], skip detection) projects as marker-kind sections with the classification as the title, merged into the descriptor's start-ordered list; envelope fields beyond the segment facts (the rule version) never project — the marker's classification-as-title lands in the existing lexicon, so it classifies like any other section",
+      "ffprobe": {
+        "chapters": []
+      },
+      "markers": {
+        "v": 1,
+        "segments": [
+          { "start": 0, "end": 90, "kind": "intro" }
+        ]
+      },
+      "expected_sections": [
+        { "kind": "marker", "start": 0, "end": 90, "title": "intro" }
+      ],
+      "expected_skip": ["intro"]
+    },
+    {
       "name": "raw_time_base_boundaries_convert",
       "note": "the raw fallback: chapters without *_time strings convert their integer boundaries through time_base (1/1000 and 1/90000) — the converted seconds classify like any other",
       "ffprobe": {
@@ -119,9 +136,9 @@
     }
   ],
   "web_defensive": {
-    "note": "The projection never produces these kinds (marker is reserved, v1) — this block pins the classifier's kind-guard on served-typed shapes; the Go golden does not run projectChapters over it.",
+    "note": "This block pins the classifier's kind-guard on served-typed shapes: a marker section classifies only through its title against the lexicon, so a marker whose title fails the lexicon classifies to nothing; the Go golden does not run the projector over it.",
     "sections": [
-      { "kind": "marker", "start": 0, "end": 90, "title": "Intro" },
+      { "kind": "marker", "start": 0, "end": 90, "title": "Cold Open" },
       { "kind": "intro", "start": 0, "end": 90, "title": "Intro" }
     ],
     "expected_skip": [null, null]

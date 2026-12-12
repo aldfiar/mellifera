@@ -16,8 +16,9 @@ import (
 // halves of the contract. This test is the Go producer half: every vector's
 // verbatim ffprobe blob is decoded the way the composition root decodes the
 // stored document (cmd/mellifera: plain json.Unmarshal into map[string]any —
-// numbers as float64) and fed to the REAL projector (projectChapters,
-// describe.go — no test double); the projected sections must match the
+// numbers as float64) and fed to the REAL projector (projectChapters, or the
+// descriptor's full merge when the vector carries the stored markers
+// envelope — describe.go, no test double); the projected sections must match the
 // fixture's expected_sections shape-for-shape. The SPA half —
 // sections_projection_golden in web/src/lib/skipSections.test.ts — classifies
 // those SAME expected_sections (byte-shape-identical to what the descriptor
@@ -27,19 +28,24 @@ import (
 // side's suite by construction.
 
 // sectionsGoldenVector is one parity vector: the ffprobe input blob, the
-// projection the descriptor must serve, and the per-section chip
-// classification ("intro" | "credits" | null) aligned 1:1 with the sections.
+// optional stored markers envelope (a vector exercising the marker
+// projection carries it), the projection the descriptor must serve, and the
+// per-section chip classification ("intro" | "credits" | null) aligned 1:1
+// with the sections.
 type sectionsGoldenVector struct {
 	Name             string           `json:"name"`
 	Note             string           `json:"note"`
 	Ffprobe          json.RawMessage  `json:"ffprobe"`
+	Markers          json.RawMessage  `json:"markers"`
 	ExpectedSections []map[string]any `json:"expected_sections"`
 	ExpectedSkip     []*string        `json:"expected_skip"`
 }
 
-// sectionsGoldenWebDefensive pins the classifier's kind-guard for the
-// non-chapter shapes the projection never produces (marker is reserved, v1);
-// the Go golden never runs projectChapters over it.
+// sectionsGoldenWebDefensive pins the classifier's kind-guard on
+// served-typed shapes the SPA must not classify by kind alone: a marker
+// section classifies only through its title against the lexicon, so a marker
+// whose title fails the lexicon classifies to nothing; the Go golden never
+// runs the projector over it.
 type sectionsGoldenWebDefensive struct {
 	Note         string           `json:"note"`
 	Sections     []map[string]any `json:"sections"`
@@ -62,8 +68,8 @@ func loadSectionsGolden(t *testing.T) []sectionsGoldenVector {
 	if err := json.Unmarshal(raw, &fixture); err != nil {
 		t.Fatalf("decode golden fixture: %v", err)
 	}
-	if len(fixture.Vectors) != 7 {
-		t.Fatalf("golden fixture carries %d vectors, want 7 (the honest matrix)", len(fixture.Vectors))
+	if len(fixture.Vectors) != 8 {
+		t.Fatalf("golden fixture carries %d vectors, want 8 (the honest matrix)", len(fixture.Vectors))
 	}
 	if len(fixture.WebDefensive.Sections) != len(fixture.WebDefensive.ExpectedSkip) {
 		t.Fatalf("web_defensive misaligned: %d sections vs %d skip labels",
@@ -81,15 +87,31 @@ func loadSectionsGolden(t *testing.T) []sectionsGoldenVector {
 // TestSectionsGolden is the fixture's Go half: the REAL projector, fed each
 // vector's ffprobe blob exactly as production decodes it, must emit the
 // golden sections — kind, boundaries (end and title only when the facts
-// exist), start-ascending order — with no extra or missing keys.
+// exist), start-ascending order — with no extra or missing keys. A vector
+// carrying the stored markers envelope runs the descriptor's full merge
+// instead: the markers namespace projects beside the chapters into one
+// start-ordered list.
 func TestSectionsGolden(t *testing.T) {
+	s := &Service{Secret: []byte("k")}
 	for _, v := range loadSectionsGolden(t) {
 		t.Run(v.Name, func(t *testing.T) {
 			var probe map[string]any
 			if err := json.Unmarshal(v.Ffprobe, &probe); err != nil {
 				t.Fatalf("vector %q: decode ffprobe blob: %v", v.Name, err)
 			}
-			got := projectChapters(probe)
+			var got []map[string]any
+			if len(v.Markers) > 0 {
+				var markers any
+				if err := json.Unmarshal(v.Markers, &markers); err != nil {
+					t.Fatalf("vector %q: decode markers envelope: %v", v.Name, err)
+				}
+				_, _, _, got, _, _, _, _, _ = s.Describe("it", map[string]any{
+					"ffprobe": probe,
+					"markers": markers,
+				}, Caps{})
+			} else {
+				got = projectChapters(probe)
+			}
 			if len(got) != len(v.ExpectedSections) {
 				t.Fatalf("vector %q: projected %d sections (%v), want %d golden sections",
 					v.Name, len(got), got, len(v.ExpectedSections))

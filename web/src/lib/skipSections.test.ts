@@ -13,11 +13,12 @@ import {
 import type { PlaybackSection } from "@/lib/api";
 
 // watch-flow-polish 3.1 — the pure classification floor behind the skip
-// chip: a served section classifies ONLY when it is a chapter carrying both
-// start and end whose lowercase title is in the small lexicon (intro:
-// intro/опенинг/opening; credits: credits/титры/ending/outro/ed). Everything
-// else — marker kinds, end-less chapters, unknown titles, substring look-
-// alikes — classifies to nothing: the SPA never fabricates a skip range.
+// chip: a served section classifies ONLY when it is a chapter or marker
+// section carrying both start and end whose lowercase title is in the small
+// lexicon (intro: intro/опенинг/opening; credits: credits/титры/ending/
+// outro/ed). Everything else — unknown kinds, end-less chapters, unknown
+// titles, substring look-alikes — classifies to nothing: the SPA never
+// fabricates a skip range.
 
 function section(overrides: Partial<PlaybackSection>): PlaybackSection {
   return { kind: "chapter", start: 0, ...overrides };
@@ -49,8 +50,12 @@ describe("classifies_intro_and_credits_chapters", () => {
     expect(classifySkipSection(section({ end: 90, title: "титры" }))?.kind).toBe("credits");
   });
 
-  it("classifies non-chapter sections to nothing", () => {
-    expect(classifySkipSection(section({ kind: "marker", end: 90, title: "Intro" }))).toBeNull();
+  it("classifies marker sections through their lexicon title, unknown kinds to nothing", () => {
+    expect(classifySkipSection(section({ kind: "marker", end: 90, title: "Intro" }))).toEqual({
+      kind: "intro",
+      start: 0,
+      end: 90,
+    });
     expect(classifySkipSection(section({ kind: "intro", end: 90, title: "Intro" }))).toBeNull();
   });
 
@@ -135,7 +140,7 @@ const sectionsGolden = JSON.parse(readFileSync(SECTIONS_GOLDEN_PATH, "utf8")) as
 
 describe("sections_projection_golden", () => {
   it("classifies every golden section to the fixture's expected_skip and compacts in served order", () => {
-    expect(sectionsGolden.vectors).toHaveLength(7);
+    expect(sectionsGolden.vectors).toHaveLength(8);
     for (const vector of sectionsGolden.vectors) {
       expect(vector.expected_skip, `vector ${vector.name}`).toHaveLength(
         vector.expected_sections.length,
@@ -170,7 +175,7 @@ describe("sections_projection_golden", () => {
     }
   });
 
-  it("the kind-guard refuses the non-chapter shapes the projection never produces", () => {
+  it("a marker section classifies only through its lexicon title — non-lexicon titles and unknown kinds classify to nothing", () => {
     const defensive = sectionsGolden.web_defensive;
     expect(defensive.sections).toHaveLength(defensive.expected_skip.length);
     defensive.sections.forEach((section, i) => {

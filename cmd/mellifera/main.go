@@ -759,6 +759,9 @@ func main() {
 			wake:     browseSvc.WakeChan(),
 			fn:       func(context.Context) { browseSvc.Reconcile() },
 		},
+		// segments is the intro/credits detection task (skip knob OFF is the
+		// locked default — interval 0, the off position).
+		segmentsTask(st),
 	)
 	// The watch-ledger backfill (recommendation-sorting follow-up), BEFORE the
 	// boot pass: progress stock predating the watch detector reconciles into

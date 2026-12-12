@@ -44,13 +44,18 @@ var creditsTitles = map[string]struct{}{
 // episodeWatched applies the completion-aware predicate to one item's stored
 // facts and playback position: watched = (duration known AND position >= 90%
 // of duration) OR (a classified credits section exists AND position >= its
-// start). Missing duration AND missing credits is not watched — conservative:
+// start). The credits threshold prefers container-authored chapters; only
+// where the container is silent does the detector's markers envelope supply
+// it. Missing duration AND missing credits is not watched — conservative:
 // the tail stays fronted (spec "Completion-aware watched semantics").
 func episodeWatched(doc map[string]any, position float64) bool {
 	if dur, ok := thumbProbeDuration(doc["ffprobe"]); ok && position >= watchedDurationFloor*dur {
 		return true
 	}
-	if start, ok := creditsStartSeconds(doc["ffprobe"]); ok && position >= start {
+	if start, ok := creditsStartSeconds(doc["ffprobe"]); ok {
+		return position >= start // chapter facts keep priority in every combination
+	}
+	if start, ok := markerCreditsStartSeconds(doc["markers"]); ok && position >= start {
 		return true
 	}
 	return false
@@ -80,7 +85,8 @@ func projectEpisodes(items []store.Item, cool map[string]time.Time, optInCodecs 
 // chapters that classify as credits/ending under the SPA classifier's exact
 // rule: a container chapter with start and end present, end > start, and a
 // trimmed-lowercase title in the credits lexicon. ok is false when no chapter
-// classifies — the predicate then falls back to the duration floor alone.
+// classifies — the predicate then falls back to the detected markers and the
+// duration floor.
 func creditsStartSeconds(raw any) (float64, bool) {
 	probe, ok := raw.(map[string]any)
 	if !ok {
@@ -107,6 +113,47 @@ func creditsStartSeconds(raw any) (float64, bool) {
 		title := chapterTitle(ch)
 		if _, ok := creditsTitles[strings.ToLower(strings.TrimSpace(title))]; !ok {
 			continue // unknown title classifies to nothing — never a substring
+		}
+		if !found || start < best {
+			best, found = start, true // earliest credits start is the threshold
+		}
+	}
+	return best, found
+}
+
+// markerCreditsStartSeconds returns the earliest start among the stored
+// markers envelope's segments (doc["markers"], skip-detection) classified as
+// credits, mirroring the chapter reader's guards: a usable start, end >
+// start. The kind gate is exact equality against the detector's closed
+// vocabulary — the envelope's kinds arrive pre-classified (intro|credits),
+// so no title lexicon applies here. ok is false when the namespace is absent,
+// unreadable, or classifies nothing — the predicate then trusts the chapter
+// and duration facts alone.
+func markerCreditsStartSeconds(raw any) (float64, bool) {
+	env, ok := raw.(map[string]any)
+	if !ok {
+		return 0, false
+	}
+	segments, ok := env["segments"].([]any)
+	if !ok {
+		return 0, false
+	}
+	best, found := 0.0, false
+	for _, s := range segments {
+		seg, ok := s.(map[string]any)
+		if !ok {
+			continue
+		}
+		if kind, _ := seg["kind"].(string); kind != "credits" {
+			continue
+		}
+		start, ok := seg["start"].(float64) // a store round-trip decodes JSON numbers to float64
+		if !ok {
+			continue
+		}
+		end, ok := seg["end"].(float64)
+		if !ok || end <= start {
+			continue // a degenerate or end-less range is never a skip range
 		}
 		if !found || start < best {
 			best, found = start, true // earliest credits start is the threshold

@@ -48,15 +48,20 @@ one named task per ticker goroutine — `streams` (this sweep, fixed 60 s),
 pass applies unstamped `watched_items` rows by raising every watched entity's
 convention-genre weights by 1; fixed 60 s tick plus an immediate wake on every
 completion insert, no env knob — restart-safe, unstamped rows ARE the pending
-work), and `browse` (browse-scale — the search/facet index: the boot-warm
+work), `browse` (browse-scale — the search/facet index: the boot-warm
 Reconcile floors to a synchronous Build, so the index is warm before the
 server serves; then the 60 s tick reconciles — a two-part epoch drift means a
 full rebuild, else a watermark walk + orphan sweep; scan-complete,
 source-gate-flip, and title-change events poke the wake channel so a rename
 re-anchors early; locked 60 s rule constant, no env knob — an interval ≤ 0
-disables the task alone); every enabled task also runs once at boot, so a
-restarted server resumes its settle, learning, and index warmth before
-serving. Walkthrough beat: watch a
+disables the task alone), and `segments` (skip-segment detection —
+cross-episode intro/credits consensus over keyframe-only 64×36 gray head/tail
+windows, stored as `doc["markers"]` envelopes on episode items;
+`MELLIFERA_SKIP_DETECT`, default `false` = no boot run and no tick; on =
+locked 15-min tick, one series per pass, ≤6 episodes per pass — see the knob
+row in §2); every enabled task also runs once at boot, so a
+restarted server resumes its settle, learning, detection, and index warmth
+before serving. Walkthrough beat: watch a
 video past 90 % of its duration — the completion is recorded exactly once
 (no stored duration ⇒ never auto-completes) and the next `recs` pass logs the
 tags it raised.
@@ -103,6 +108,7 @@ every other malformed/missing value falls back to its default with a warning
 | `MELLIFERA_ORCH_BUDGET_GB` | `32` | Packaged-playback artifact budget in GiB; `0` disables the cap (see §1). Eviction reclaims superseded (stale) build directories first, then least-recently-watched; the frontier's working set (pilots, next-after-watched) is pinned and evicted last — a `budget below frontier working set` WARN means the budget sits below that working set: raise it. Reclamation is not gated on the cap: publish no longer deletes the superseded build — the sweep's retention pass (fix-reheal-eviction, 2026-11-01) reclaims it after a 10-minute dual-anchor grace (dir mtime + row updated_at), even when the cap is `0`. Size it above actual `<data dir>/streams/` usage, or the sweep churns. |
 | `MELLIFERA_STREAM_OPT_IN_CODECS` | `false` | Opt-in codec knob (packaged-playback classification): `true` makes HEVC/AC-3 items packable through the remux lane (fMP4-HLS); `false` keeps them `direct_only` — the direct floor serves the original bytes, which no browser `<video>` plays for MKV. |
 | `MELLIFERA_STREAM_TRANSCODE` | `false` | Transcode knob (capability-driven-serving): `true` arms the serve-and-ratchet arm — a client whose `caps` declaration lacks a codec the published pack names (hevc in practice) triggers exactly ONE re-encode repack (libx264 veryfast crf22 to 8-bit 4:2:0 H.264) through the playback descriptor GET or the play verb, while the old build keeps serving until the transcode build publishes. Gates ONLY that arm — never the opt-in remux packability (`MELLIFERA_STREAM_OPT_IN_CODECS` governs that verbatim) and never the frontier sweep, which never encodes. Rollback = unset: a transcode job reaching the executor with the knob off fails `transcode_disabled` (no 30-day cooldown charged) and re-enqueues on the next ratchet-triggering request after re-enabling — no manual step. Watch for it: transcode builds are slower and larger than remuxes; the publish log line names `"mode":"transcode"`. |
+| `MELLIFERA_SKIP_DETECT` | `false` | Skip-segment detection knob (`skip-segments`): `true` arms the janitor registry's `segments` task (§1) — every 15 min (locked rule constant; the knob elects on/off, never a tunable period) one series' episode fleet is decoded keyframe-only (1 fps 64×36 gray head/tail windows, a 10-min per-window ceiling) and cross-episode consensus marks skippable OP/ED segments, stored as `doc["markers"]` envelopes `{"v", "segments":[{start,end,kind,matches}]}` and served as marker sections by the playback descriptor (`GET /api/v1/items/{id}/playback`, docs/api-reference.md). Cadence math: one series per pass, ≤6 episodes per pass — a backlog of N candidate series converges at ≈N ticks (≈N × 15 min). Detection is versioned: the sweep re-attempts every episode whose stored `v` differs from the detector's current rule version, so a detector amendment re-sweeps the whole fleet with no operator step — the v-bump IS the re-detect lever. Off — the default — the task never boots and never ticks; detection is never load-bearing (log-and-skip throughout, a failed window costs its TTL, never the pass). |
 | `MELLIFERA_ENRICH_WORKERS` | `4` | Async worker-pool size (§5). |
 | `MELLIFERA_ENRICH_MAX_ATTEMPTS` | `3` | In-memory retries per source before terminal `exhausted`. |
 | `MELLIFERA_ENRICH_LEASE_TTL` | `60s` | Per-item in-memory lease lifetime (lazy expiry). |

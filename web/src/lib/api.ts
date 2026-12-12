@@ -324,7 +324,7 @@ export type PlaybackStateReason =
 // EXCEPT the missing answer, whose play_url is EMPTIED (never a URL that
 // 404s behind a mounted player); sections lists the chapter-kind projections.
 export interface PlaybackSection {
-  kind: string; // "chapter" in v1; "marker" reserved, never produced
+  kind: string; // "chapter" (ffprobe chapters) | "marker" (projected from the stored markers facts — skip detection; the title is the classification)
   start: number;
   end?: number;
   title?: string;
