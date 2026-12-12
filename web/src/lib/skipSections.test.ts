@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   classifySkipSection,
+  SKIP_SEEK_PAST_SECONDS,
   skipSectionAt,
+  skipSectionPresentingAt,
   skipSections,
   type SkipSection,
 } from "@/lib/skipSections";
@@ -99,6 +101,49 @@ describe("classifies_intro_and_credits_chapters", () => {
     expect(skipSectionAt(ranges, 4050)).toEqual(ranges[1]);
     expect(skipSectionAt(ranges, 4100)).toBeNull();
     expect(skipSectionAt([], 10)).toBeNull();
+  });
+});
+
+describe("skipSectionPresentingAt_windowed_lookup", () => {
+  it("presents inside the pre-roll window before the range starts", () => {
+    const ranges: SkipSection[] = [{ kind: "intro", start: 90, end: 180 }];
+    expect(skipSectionPresentingAt(ranges, 80)).toEqual(ranges[0]);
+    expect(skipSectionPresentingAt(ranges, 89)).toEqual(ranges[0]);
+  });
+
+  it("presents inside the range itself", () => {
+    const ranges: SkipSection[] = [{ kind: "credits", start: 4000, end: 4100 }];
+    expect(skipSectionPresentingAt(ranges, 4000)).toEqual(ranges[0]);
+    expect(skipSectionPresentingAt(ranges, 4050)).toEqual(ranges[0]);
+    expect(skipSectionPresentingAt(ranges, 4099.5)).toEqual(ranges[0]);
+  });
+
+  it("answers null before the pre-roll window", () => {
+    const ranges: SkipSection[] = [{ kind: "intro", start: 90, end: 180 }];
+    expect(skipSectionPresentingAt(ranges, 79.9)).toBeNull();
+    expect(skipSectionPresentingAt([], 80)).toBeNull();
+  });
+
+  it("answers null at or past the end (end exclusive)", () => {
+    const ranges: SkipSection[] = [{ kind: "credits", start: 4000, end: 4100 }];
+    expect(skipSectionPresentingAt(ranges, 4100)).toBeNull();
+    expect(skipSectionPresentingAt(ranges, 4100.5)).toBeNull();
+  });
+
+  it("overlapping pre-roll windows answer the first range in served order", () => {
+    const ranges: SkipSection[] = [
+      { kind: "intro", start: 0, end: 90 },
+      { kind: "credits", start: 96, end: 200 },
+    ];
+    // seconds 86..90 sit in BOTH windows (r1's pre-roll overlaps r0's tail).
+    expect(skipSectionPresentingAt(ranges, 86)).toEqual(ranges[0]);
+    expect(skipSectionPresentingAt(ranges, 88)).toEqual(ranges[0]);
+    // Past r0's end the answer flips to r2 even inside its pre-roll.
+    expect(skipSectionPresentingAt(ranges, 90)).toEqual(ranges[1]);
+  });
+
+  it("the hoisted activation beat exports 0.5", () => {
+    expect(SKIP_SEEK_PAST_SECONDS).toBe(0.5);
   });
 });
 

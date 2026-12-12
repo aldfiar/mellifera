@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState, type ReactElement } from "react";
 
-import { skipSectionAt, type SkipSection } from "@/lib/skipSections";
+import { SKIP_SEEK_PAST_SECONDS, skipSectionAt, type SkipSection } from "@/lib/skipSections";
 
 // SkipChip — the skip intro/credits affordance (watch-flow-polish 3.1): a
 // soft chip over the video's bottom-right corner, rendered ONLY while the
@@ -16,11 +16,6 @@ import { skipSectionAt, type SkipSection } from "@/lib/skipSections";
 // SKIP_FADE_MS — how long the chip stays fully visible inside the range
 // before the opacity transition fades it (still rendered, just inert).
 const SKIP_FADE_MS = 4000;
-
-// SKIP_SEEK_PAST_SECONDS — the beat past the range's end activation seeks
-// to: clearing the boundary keeps the (end-exclusive) range closed even if
-// the player snaps the playhead a frame short.
-const SKIP_SEEK_PAST_SECONDS = 0.5;
 
 const CHIP_COPY: Record<SkipSection["kind"], string> = {
   intro: "Пропустить вступление",

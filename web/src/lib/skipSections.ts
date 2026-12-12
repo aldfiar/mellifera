@@ -77,3 +77,30 @@ export function skipSectionAt(sections: SkipSection[], seconds: number): SkipSec
   }
   return null;
 }
+
+// PRE_ROLL_SECONDS — how early, in seconds, the chip presents before its
+// range starts, so the affordance is already on screen when the intro begins.
+const PRE_ROLL_SECONDS = 10;
+
+// SKIP_SEEK_PAST_SECONDS — the beat past the range's end activation seeks
+// to: clearing the boundary keeps the (end-exclusive) range closed even if
+// the player snaps the playhead a frame short.
+export const SKIP_SEEK_PAST_SECONDS = 0.5;
+
+// skipSectionPresentingAt — the first classified range in served order whose
+// presentation window (PRE_ROLL_SECONDS ahead of start, through the
+// end-exclusive end) contains `seconds`, or null when no window does. The
+// first match wins because ranges arrive start-ordered: a later range's
+// pre-roll can overlap an earlier range's tail, and the earlier range keeps
+// the chip for the whole overlap.
+export function skipSectionPresentingAt(
+  sections: SkipSection[],
+  seconds: number,
+): SkipSection | null {
+  for (const skip of sections) {
+    if (seconds >= skip.start - PRE_ROLL_SECONDS && seconds < skip.end) {
+      return skip;
+    }
+  }
+  return null;
+}
