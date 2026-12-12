@@ -324,8 +324,9 @@ class PlayerOrchestrationTest {
 
     // ---- the ended edge + skip ranges (D7, 5.2) ----
 
-    /** A descriptor carrying one classified intro range and one dropped
-     * marker section — the served sections the classifier consumes. */
+    /** A descriptor carrying one classified intro chapter and one classified
+     * intro marker — markers qualify through the same lexicon and bounds
+     * laws as chapters, so the classifier consumes both in served order. */
     private val sectionsFixture = listOf(
         kotlinx.serialization.json.Json.parseToJsonElement(
             """{"kind":"chapter","start":10.0,"end":90.0,"title":"intro"}""",
@@ -359,10 +360,14 @@ class PlayerOrchestrationTest {
         )
         orch.play("i1")
 
-        // Classified at the describe seam: only the chapter classified —
-        // the marker is honest absence.
+        // Classified at the describe seam: markers ride the same lexicon
+        // and bounds laws as chapters — no honest-absence exception — so
+        // both fixture sections project, in served order.
         assertEquals(
-            listOf(SkipSection(SkipKind.Intro, 10.0, 90.0)),
+            listOf(
+                SkipSection(SkipKind.Intro, 10.0, 90.0),
+                SkipSection(SkipKind.Intro, 100.0, 110.0),
+            ),
             orch.skipRanges.value,
         )
 
