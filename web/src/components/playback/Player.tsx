@@ -5,7 +5,12 @@ import Hls from "hls.js";
 import type { PlaybackDescriptor } from "@/lib/api";
 import { putProgress, sendPlaybackEvent } from "@/lib/api";
 import type { PlaybackEventMode, PlaybackEventPhase } from "@/lib/api";
-import { skipSections, SKIP_SEEK_PAST_SECONDS, type SkipKind } from "@/lib/skipSections";
+import {
+  skipSectionAt,
+  skipSections,
+  SKIP_SEEK_PAST_SECONDS,
+  type SkipKind,
+} from "@/lib/skipSections";
 import SkipChip from "@/components/playback/SkipChip";
 import AutoNext from "@/components/playback/AutoNext";
 import ApkDownload from "@/components/ApkDownload";
@@ -424,9 +429,14 @@ export default function Player(props: PlayerProps): ReactElement {
         skipGuardRef.current = null;
         return;
       }
-      if (video.currentTime >= guard.start && video.currentTime < guard.end) {
+      // Containment re-derives from the served list (skipSectionAt) rather
+      // than trusting the armed range: the re-seek fires only when the
+      // re-derived range IS the armed one (same start+end), so a guard that
+      // outlived a changed section list cannot fling the playhead.
+      const hit = skipSectionAt(skipRanges, video.currentTime);
+      if (hit && hit.start === guard.start && hit.end === guard.end) {
         skipGuardRef.current = null;
-        video.currentTime = guard.end + SKIP_SEEK_PAST_SECONDS;
+        video.currentTime = hit.end + SKIP_SEEK_PAST_SECONDS;
       }
     };
     video.addEventListener("seeking", onSeeking);
@@ -435,7 +445,7 @@ export default function Player(props: PlayerProps): ReactElement {
       video.removeEventListener("seeking", onSeeking);
       video.removeEventListener("timeupdate", onTime);
     };
-  }, []);
+  }, [skipRanges]);
 
   // Ended edge tracking (watch-flow-polish 3.3): the video's ended event
   // opens the auto-next window; a replay (`play`) or a seek (`seeking` —

@@ -419,6 +419,27 @@ describe("Player — skip landing re-assert guard", () => {
     fireEvent.timeUpdate(video);
     expect(video.currentTime).toBe(50);
   });
+
+  // The guard re-derives containment from the served list and re-seeks only
+  // when the re-derived range IS the armed one: a landing inside a DIFFERENT
+  // classified range (the credits, while the intro guard is armed) must ride
+  // through untouched.
+  it("a landing in a different range than the armed one leaves no re-seek", () => {
+    renderPlayer({
+      ...INTRO_DESCRIPTOR,
+      sections: [
+        { kind: "chapter", start: 90, end: 300, title: "intro" },
+        { kind: "chapter", start: 400, end: 450, title: "credits" },
+      ],
+    });
+    const video = theVideo();
+
+    activate(video);
+
+    video.currentTime = 420;
+    fireEvent.timeUpdate(video);
+    expect(video.currentTime).toBe(420);
+  });
 });
 
 describe("Player — progress reporting (PUT /progress)", () => {
