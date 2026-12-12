@@ -5,16 +5,27 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import SkipChip from "@/components/playback/SkipChip";
 import type { SkipSection } from "@/lib/skipSections";
 
-// watch-flow-polish 3.1 — the chip's two acceptance axes: it renders ONLY
-// while the playhead is inside a classified range (intro copy for intro
-// ranges, credits copy for credits ranges) and fades after 4 s inside the
-// range, returning when a seek lands inside again; and activation reports a
-// beat past the range's end — the Player routes that through its standard
-// seekTo (asserted here through the recorded onSkip sink).
+// The chip's acceptance axes: it renders across the presentation window —
+// from ten seconds before a classified range's start through its end
+// (pre-roll included, honest absence before and between) — and stays fully
+// visible and clickable for the whole windowed stay (no timeout, no fade,
+// nothing to re-arm); leaving the window exits behind the fade with the
+// chip inert, and an adjacent range's chip renders the moment its window
+// opens; activation reports a beat past the range's end — the Player
+// routes that through its standard seekTo (asserted here through the
+// recorded onSkip sink).
 
 const RANGES: SkipSection[] = [
   { kind: "intro", start: 0, end: 90 },
   { kind: "credits", start: 4000, end: 4100 },
+];
+
+// Adjacent ranges: the credits window opens the moment the intro range
+// ends (100 - 10 = 90), so crossing the boundary is a range-to-range
+// transition with no gap.
+const ADJACENT: SkipSection[] = [
+  { kind: "intro", start: 0, end: 90 },
+  { kind: "credits", start: 100, end: 200 },
 ];
 
 function renderChip(currentTime: number, sections: SkipSection[] = RANGES, onSkip = vi.fn()) {
@@ -22,6 +33,14 @@ function renderChip(currentTime: number, sections: SkipSection[] = RANGES, onSki
     <SkipChip sections={sections} currentTime={currentTime} onSkip={onSkip} />,
   );
   return { ...view, onSkip };
+}
+
+function rerenderChip(
+  view: ReturnType<typeof renderChip>,
+  currentTime: number,
+  sections: SkipSection[] = RANGES,
+) {
+  view.rerender(<SkipChip sections={sections} currentTime={currentTime} onSkip={view.onSkip} />);
 }
 
 function theChip(): HTMLElement {
@@ -33,7 +52,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("chip_renders_only_inside_classified_range", () => {
+describe("chip_renders_across_the_presentation_window", () => {
   it("renders the intro copy inside an intro range and the credits copy inside a credits range", () => {
     const { rerender } = renderChip(45);
     expect(screen.getByText("Пропустить вступление")).toBeDefined();
@@ -42,8 +61,21 @@ describe("chip_renders_only_inside_classified_range", () => {
     expect(screen.getByText("Пропустить титры")).toBeDefined();
   });
 
-  it("renders no chip outside every classified range (and none without ranges)", () => {
-    const { rerender } = renderChip(100); // between the ranges
+  it("renders the credits copy inside the pre-roll window and activating it seeks past that range's end", () => {
+    const { onSkip } = renderChip(3995); // credits.start - 10 = 3990
+    expect(screen.getByText("Пропустить титры")).toBeDefined();
+    expect(theChip().className).not.toContain("opacity-0");
+
+    fireEvent.click(theChip());
+    expect(onSkip).toHaveBeenCalledTimes(1);
+    expect(onSkip).toHaveBeenCalledWith(4100.5, "credits");
+  });
+
+  it("renders no chip before the pre-roll window, outside every range, and without ranges", () => {
+    const { rerender } = renderChip(3989); // one second shy of the credits window
+    expect(screen.queryByTestId("skip-chip")).toBeNull();
+
+    rerender(<SkipChip sections={RANGES} currentTime={100} onSkip={vi.fn()} />); // between the windows
     expect(screen.queryByTestId("skip-chip")).toBeNull();
 
     rerender(<SkipChip sections={RANGES} currentTime={5000} onSkip={vi.fn()} />);
@@ -52,30 +84,91 @@ describe("chip_renders_only_inside_classified_range", () => {
     rerender(<SkipChip sections={[]} currentTime={45} onSkip={vi.fn()} />);
     expect(screen.queryByTestId("skip-chip")).toBeNull();
   });
+});
 
-  it("fades after 4 s inside the range and returns when a seek lands inside again", () => {
+describe("chip_holds_for_the_whole_windowed_stay", () => {
+  it("stays visible and clickable well past four seconds — no timeout, no fade", () => {
     vi.useFakeTimers();
-    const { rerender } = renderChip(45);
+    const { onSkip } = renderChip(45);
     expect(theChip().className).not.toContain("opacity-0");
 
     act(() => {
       vi.advanceTimersByTime(4000);
     });
+    expect(theChip().className).not.toContain("opacity-0");
+
+    // The late click still fires the sink with end + SKIP_SEEK_PAST_SECONDS.
+    fireEvent.click(theChip());
+    expect(onSkip).toHaveBeenCalledTimes(1);
+    expect(onSkip).toHaveBeenCalledWith(90.5, "intro");
+  });
+
+  it("a seek landing within the same range after four seconds keeps it visible and clickable", () => {
+    vi.useFakeTimers();
+    const view = renderChip(45);
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+
+    rerenderChip(view, 60);
+    expect(theChip().className).not.toContain("opacity-0");
+    expect(view.onSkip).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(theChip().className).not.toContain("opacity-0");
+
+    fireEvent.click(theChip());
+    expect(view.onSkip).toHaveBeenCalledWith(90.5, "intro");
+  });
+});
+
+describe("leaving_the_window_exits_behind_the_fade", () => {
+  it("leaving the range keeps the last-active chip mounted inert behind the exit fade, then unmounts", () => {
+    vi.useFakeTimers();
+    const view = renderChip(45);
+
+    rerenderChip(view, 200);
+    expect(screen.getByText("Пропустить вступление")).toBeDefined();
     expect(theChip().className).toContain("opacity-0");
     expect(theChip().className).toContain("pointer-events-none");
 
-    // A seek out unmounts the chip; a seek back inside returns it, visible,
-    // with the fade timer re-armed.
-    rerender(<SkipChip sections={RANGES} currentTime={200} onSkip={vi.fn()} />);
-    expect(screen.queryByTestId("skip-chip")).toBeNull();
-
-    rerender(<SkipChip sections={RANGES} currentTime={50} onSkip={vi.fn()} />);
-    expect(theChip().className).not.toContain("opacity-0");
+    // The exiting chip accepts no activation — a stale click must not seek
+    // with a stale end.
+    fireEvent.click(theChip());
+    expect(view.onSkip).not.toHaveBeenCalled();
 
     act(() => {
-      vi.advanceTimersByTime(4000);
+      vi.advanceTimersByTime(300);
     });
+    expect(screen.queryByTestId("skip-chip")).toBeNull();
+  });
+
+  it("re-entry inside the same range clears the leaving state — the chip returns fully visible", () => {
+    vi.useFakeTimers();
+    const view = renderChip(45);
+
+    rerenderChip(view, 200);
     expect(theChip().className).toContain("opacity-0");
+
+    rerenderChip(view, 50);
+    expect(theChip().className).not.toContain("opacity-0");
+    expect(view.onSkip).not.toHaveBeenCalled();
+  });
+
+  it("crossing a range's end into the next range's pre-roll renders the next chip immediately", () => {
+    vi.useFakeTimers();
+    const view = renderChip(80, ADJACENT);
+    expect(screen.getByText("Пропустить вступление")).toBeDefined();
+
+    rerenderChip(view, 91, ADJACENT); // past intro.end, inside credits pre-roll (100 - 10)
+    expect(screen.getByText("Пропустить титры")).toBeDefined();
+    expect(theChip().className).not.toContain("opacity-0");
+
+    fireEvent.click(theChip());
+    expect(view.onSkip).toHaveBeenCalledTimes(1);
+    expect(view.onSkip).toHaveBeenCalledWith(200.5, "credits");
   });
 });
 

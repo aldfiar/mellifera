@@ -1,21 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 
-import { SKIP_SEEK_PAST_SECONDS, skipSectionAt, type SkipSection } from "@/lib/skipSections";
+import {
+  SKIP_SEEK_PAST_SECONDS,
+  skipSectionPresentingAt,
+  type SkipSection,
+} from "@/lib/skipSections";
 
-// SkipChip — the skip intro/credits affordance (watch-flow-polish 3.1): a
-// soft chip over the video's bottom-right corner, rendered ONLY while the
-// playhead is inside a classified range (lib/skipSections — the SPA never
-// fabricates a skip range), fading away after 4 s inside the range and
-// returning when a seek lands inside again. Activation reports the seek
-// target — a beat past the range's end — plus the range's kind, and the
-// Player routes it through its standard seek (credits additionally fires
-// the completed progress write, watched-states D3). Color is state:
-// intro sky, credits violet — soft pastel, never a pill.
+// SkipChip — the skip intro/credits affordance: a soft chip over the
+// video's bottom-right corner, rendered whenever the playhead sits inside
+// a classified range's presentation window — from ten seconds before its
+// start through its end (lib/skipSections — the SPA never fabricates a
+// skip range). The chip holds fully visible and clickable for the whole
+// windowed stay: no in-range timeout, nothing to re-arm. When the window
+// closes, the last-active range moves to the leaving state — rendered
+// behind a short opacity exit fade with pointer-events-none, so a stale
+// click never seeks with a stale end — and cleared the moment a range
+// presents again, so an adjacent range's chip never waits behind the
+// fade. Activation reports the seek target — a beat past the range's end
+// — plus the range's kind, and the Player routes it through its standard
+// seek (credits additionally fires the completed progress write,
+// watched-states D3). Color is state: intro sky, credits violet — soft
+// pastel, never a pill.
 
-// SKIP_FADE_MS — how long the chip stays fully visible inside the range
-// before the opacity transition fades it (still rendered, just inert).
-const SKIP_FADE_MS = 4000;
+// EXIT_FADE_MS — how long the leaving chip stays mounted behind the
+// opacity exit fade before unmounting.
+const EXIT_FADE_MS = 300;
 
 const CHIP_COPY: Record<SkipSection["kind"], string> = {
   intro: "Пропустить вступление",
@@ -39,22 +49,32 @@ export interface SkipChipProps {
 
 export default function SkipChip(props: SkipChipProps): ReactElement | null {
   const { sections, currentTime, onSkip } = props;
-  const active = skipSectionAt(sections, currentTime);
-  const [faded, setFaded] = useState(false);
+  const active = skipSectionPresentingAt(sections, currentTime);
+  const [leaving, setLeaving] = useState<SkipSection | null>(null);
+  const lastActiveRef = useRef<SkipSection | null>(null);
 
-  // The fade timer runs per in-range stay: entering (or re-entering after a
-  // seek out and back — `active` flips null → section there) shows the chip
-  // and arms the 4 s fade; leaving unmounts it.
+  // The leaving-state ledger: a presenting range arms the chip and clears
+  // any exit fade at once (an adjacent range's chip never waits behind
+  // one); when the window closes, the last-active range moves to `leaving`
+  // for the exit fade, then unmounts after it.
   useEffect(() => {
-    if (!active) {
+    if (active) {
+      lastActiveRef.current = active;
+      setLeaving(null);
       return;
     }
-    setFaded(false);
-    const timer = window.setTimeout(() => setFaded(true), SKIP_FADE_MS);
+    const previous = lastActiveRef.current;
+    if (!previous) {
+      return;
+    }
+    lastActiveRef.current = null;
+    setLeaving(previous);
+    const timer = window.setTimeout(() => setLeaving(null), EXIT_FADE_MS);
     return () => window.clearTimeout(timer);
   }, [active]);
 
-  if (!active) {
+  const shown = active ?? leaving;
+  if (!shown) {
     return null;
   }
 
@@ -62,12 +82,14 @@ export default function SkipChip(props: SkipChipProps): ReactElement | null {
     <button
       type="button"
       data-testid="skip-chip"
-      onClick={() => onSkip(active.end + SKIP_SEEK_PAST_SECONDS, active.kind)}
-      className={`absolute bottom-4 right-4 z-10 rounded-lg px-4 py-2 text-sm font-medium shadow-lg transition-opacity duration-700 ${
-        faded ? "pointer-events-none opacity-0" : "opacity-100"
-      } ${CHIP_TONE[active.kind]}`}
+      onClick={active ? () => onSkip(active.end + SKIP_SEEK_PAST_SECONDS, active.kind) : undefined}
+      className={`absolute bottom-4 right-4 z-10 rounded-lg px-4 py-2 text-sm font-medium shadow-lg ${
+        active
+          ? "opacity-100"
+          : "pointer-events-none opacity-0 transition-opacity duration-300"
+      } ${CHIP_TONE[shown.kind]}`}
     >
-      {CHIP_COPY[active.kind]}
+      {CHIP_COPY[shown.kind]}
     </button>
   );
 }
