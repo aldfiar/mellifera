@@ -1,6 +1,6 @@
 # Project Structure
 
-<!-- wf:regen:stamp emitter=3 map_fp=composite:0ad68378d9c314ebf5646e234973edb0318d4c63f557662065109e3c18ae82d4 -->
+<!-- wf:regen:stamp emitter=3 map_fp=composite:2ffff0a4438c58048a1b6ae8d9d39906b4b4d055099450d784d7f03395adc9dc -->
 
 <!-- wf:regen:annotations -->
 # Mellifera — Project Structure
@@ -1995,8 +1995,8 @@ mellifera/
 │       │   └── openapi.yaml
 │       ├── dist/               # 3 files
 │       │   ├── assets/     # 2 files
-│       │   │   ├── index-CoiO5pv9.css
-│       │   │   └── index-qYO816EP.js
+│       │   │   ├── index-4_Sf0Dsb.js
+│       │   │   └── index-DM2mvo-y.css
 │       │   └── index.html
 │       ├── apk.go
 │       ├── apk_test.go
