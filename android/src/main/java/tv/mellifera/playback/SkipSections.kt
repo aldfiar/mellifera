@@ -7,19 +7,20 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 
 /**
- * Skip-section classification (D7 — the SPA lib/skipSections.ts, TV-side over
- * the SAME served descriptor sections): a descriptor section classifies as a
- * skippable intro or credits range ONLY when it is a served chapter
- * (`kind === "chapter"`), both `start` and `end` are usable numbers, the end
- * is past the start, and the served lowercase title matches the small
- * intro/credits lexicon. Anything else — a marker section, an end-less
- * chapter, an unknown or absent title — classifies to nothing: the client
- * never fabricates a skip range (honest absence, L1). The lexicon is UI
- * vocabulary — presentation copy classifying what the chip says — never a
- * new wire field; the served shape is consumed exactly as internal/stream's
- * projectChapters projects it. Pure module — no Android, no flow; Compose
- * Color appears only as the packed tone constants (the FallbackGradient
- * pattern). Pinned in SkipSectionsTest.
+ * Skip-section classification (the SPA lib/skipSections.ts, TV-side over the
+ * SAME served descriptor sections): a descriptor section classifies as a
+ * skippable intro or credits range ONLY when it is a served chapter or marker
+ * section (`kind === "chapter" || kind === "marker"` — markers arrive from
+ * the server's skip detection, already start-ordered beside the chapters),
+ * both `start` and `end` are usable numbers, the end is past the start, and
+ * the served lowercase title matches the small intro/credits lexicon.
+ * Anything else — an unknown kind, an end-less section, an unknown or absent
+ * title — classifies to nothing: the client never fabricates a skip range
+ * (honest absence). The lexicon is UI vocabulary — presentation copy
+ * classifying what the chip says — never a new wire field; the served shape
+ * is consumed exactly as internal/stream's projectChapters projects it.
+ * Pure module — no Android, no flow; Compose Color appears only as the packed
+ * tone constants (the FallbackGradient pattern). Pinned in SkipSectionsTest.
  */
 
 /** The two presentation classes a chapter can carry. */
@@ -110,13 +111,13 @@ private fun numberSeconds(value: JsonElement?): Double? {
 
 /**
  * One served section → its classified range, or null when it does not
- * qualify (non-chapter kind, missing start/end, unknown or absent title,
- * degenerate range) — classifySkipSection's law verbatim.
+ * qualify (neither chapter nor marker kind, missing start/end, unknown or
+ * absent title, degenerate range) — classifySkipSection's law verbatim.
  */
 fun skipSectionOf(section: JsonElement): SkipSection? {
     val obj = section as? JsonObject ?: return null
     val kind = (obj["kind"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-    if (kind != "chapter") return null
+    if (kind != "chapter" && kind != "marker") return null
     val start = numberSeconds(obj["start"]) ?: return null
     val end = numberSeconds(obj["end"]) ?: return null
     if (end <= start) return null
@@ -147,3 +148,73 @@ fun skipSectionsOf(sections: List<JsonElement>): List<SkipSection> =
  */
 fun skipSectionAt(sections: List<SkipSection>, positionSeconds: Double): SkipSection? =
     sections.firstOrNull { positionSeconds >= it.startSeconds && positionSeconds < it.endSeconds }
+
+/** How many seconds before a range's start the chip already presents — the
+ * pre-roll head added to the presentation window (the SPA's PRE_ROLL_SECONDS). */
+const val PRE_ROLL_SECONDS = 10.0
+
+/**
+ * The presentation-window lookup driving both the chip render and the OK
+ * in-range branch: the first range in served order whose window
+ * (start − [PRE_ROLL_SECONDS] inclusive, end exclusive — the activation
+ * target seeks past the end, which must leave the window closed) contains
+ * [positionSeconds], or null when none does — honest absence kept, and
+ * [skipSectionAt]'s containment law untouched (sibling lookup, not a
+ * widening).
+ */
+fun skipSectionPresentingAt(sections: List<SkipSection>, positionSeconds: Double): SkipSection? =
+    sections.firstOrNull {
+        positionSeconds >= it.startSeconds - PRE_ROLL_SECONDS && positionSeconds < it.endSeconds
+    }
+
+/** How long after arming a landing re-assert may still answer — the window
+ * that bounds all re-seek damage (the SPA guard's 2 s). */
+const val SKIP_REASSERT_WINDOW_MS = 2_000L
+
+/**
+ * One-shot landing re-assert: a skip activation can land the playhead back
+ * inside the range it just left (a player snap or a stale anchor), and this
+ * guard re-seeks it past the end exactly once. Pure and clock-injected so
+ * the law runs JVM-pinned; [arm] holds the whole range — containment needs
+ * both bounds, so a landing below the start answers nothing too. Any other
+ * seek cancels ([cancel]); [readout] answers the re-seek target at most
+ * once, then disarms — never looping. The wiring lives in the orchestration
+ * (the single funnel for every seek).
+ */
+class SkipLandingGuard(private val nowMillis: () -> Long) {
+
+    private data class Armed(
+        val startSeconds: Double,
+        val endSeconds: Double,
+        val armedAtMillis: Long,
+    )
+
+    private var armed: Armed? = null
+
+    /** Arm the guard on the whole skip range at the current clock instant. */
+    fun arm(startSeconds: Double, endSeconds: Double) {
+        armed = Armed(startSeconds, endSeconds, nowMillis())
+    }
+
+    /** Disarm without answering — any seek that is not the guard's own. */
+    fun cancel() {
+        armed = null
+    }
+
+    /**
+     * A playback readout: the re-seek target (end + [SKIP_SEEK_PAST_SECONDS])
+     * when the playhead landed inside the armed range within
+     * [SKIP_REASSERT_WINDOW_MS] of arming — answered once, then disarmed.
+     * Outside the range or past the window: null.
+     */
+    fun readout(positionSeconds: Double): Double? {
+        val range = armed ?: return null
+        if (nowMillis() - range.armedAtMillis > SKIP_REASSERT_WINDOW_MS) {
+            armed = null
+            return null
+        }
+        if (positionSeconds < range.startSeconds || positionSeconds >= range.endSeconds) return null
+        armed = null
+        return range.endSeconds + SKIP_SEEK_PAST_SECONDS
+    }
+}
