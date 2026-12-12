@@ -18,9 +18,11 @@ proto:
 build:
 	CGO_ENABLED=0 go build ./...
 
-# test: run the table-driven test suite.
+# test: run the table-driven test suite. -timeout 30m: the internal/itest
+# black-box package alone needs ~10-11 min on this hardware — above go test's
+# default 600 s per-package ceiling.
 test:
-	CGO_ENABLED=0 go test ./...
+	CGO_ENABLED=0 go test -timeout 30m ./...
 
 # lint: the complexity/quality budget (golangci-lint).
 lint:

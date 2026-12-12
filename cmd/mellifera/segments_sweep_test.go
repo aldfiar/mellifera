@@ -39,10 +39,17 @@ func segmentsLibrary(t *testing.T, ctx context.Context, st *store.Store) {
 	}
 }
 
-// putSegmentEpisode persists one episode row whose document carries the
-// parsed identity, the probe duration, and the given markers namespace
-// ("" = never attempted).
+// putSegmentEpisode persists one settled (ready) episode row whose document
+// carries the parsed identity, the probe duration, and the given markers
+// namespace ("" = never attempted).
 func putSegmentEpisode(t *testing.T, ctx context.Context, st *store.Store, id, series string, duration float64, markers string) {
+	t.Helper()
+	putSegmentEpisodeStatus(t, ctx, st, id, series, duration, markers, sweepStatusReady)
+}
+
+// putSegmentEpisodeStatus is putSegmentEpisode with the row's lifecycle
+// status explicit ("deleted" = the soft tombstone).
+func putSegmentEpisodeStatus(t *testing.T, ctx context.Context, st *store.Store, id, series string, duration float64, markers, status string) {
 	t.Helper()
 	doc := fmt.Sprintf(`{"parsed": {"series_relative_path": %q, "absolute_path": "/media/%s.mkv"}, "ffprobe": {"format": {"duration": %q}}`,
 		series, id, strconv.FormatFloat(duration, 'f', -1, 64))
@@ -52,7 +59,7 @@ func putSegmentEpisode(t *testing.T, ctx context.Context, st *store.Store, id, s
 	doc += `}`
 	if err := st.PutItem(ctx, store.Item{
 		ID: id, ModuleID: "serial", LibraryID: 1, FileID: "f_" + id,
-		Document: json.RawMessage(doc),
+		Document: json.RawMessage(doc), Status: status,
 	}); err != nil {
 		t.Fatalf("PutItem %s: %v", id, err)
 	}
@@ -194,6 +201,26 @@ func TestSegmentsSweepGroupingAndGating(t *testing.T) {
 	picked, ok = pickPassFleet(many)
 	if !ok || len(picked) != segmentsFleetCap {
 		t.Fatalf("an over-cap fleet picked %d (ok=%v), want %d", len(picked), ok, segmentsFleetCap)
+	}
+
+	// Status floor: the walk filters to ready rows — a soft-tombstoned
+	// episode never reaches a series group, so an all-deleted series is no
+	// pass at all (its candidates are never attempted).
+	putSegmentEpisodeStatus(t, ctx, st, "g6", "Gone", 1440, "", "deleted")
+	putSegmentEpisodeStatus(t, ctx, st, "g7", "Gone", 1440, "", "deleted")
+	walked := walkSweepItems(ctx, st, 1)
+	for _, ep := range walked {
+		if ep.row.ID == "g6" || ep.row.ID == "g7" {
+			t.Fatalf("deleted episode %s reached the sweep walk", ep.row.ID)
+		}
+	}
+	sweepSegments(ctx, st, syntheticDecoder(map[string]byte{
+		"/media/g6.mkv": 200, "/media/g7.mkv": 200,
+	}))
+	for _, id := range []string{"g6", "g7"} {
+		if _, ok := sweepDoc(t, ctx, st, id)["markers"]; ok {
+			t.Fatalf("all-deleted series was attempted: %s carries markers", id)
+		}
 	}
 }
 

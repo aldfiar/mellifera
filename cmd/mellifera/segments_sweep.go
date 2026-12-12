@@ -34,6 +34,11 @@ const (
 	// context); a series carrying more candidates progresses across passes.
 	segmentsFleetCap = 6
 
+	// sweepStatusReady is the walk's status filter: only playable rows reach
+	// a pass (tombstone-lifecycle law — "deleted" is the soft tombstone), so
+	// dead episodes never burn fleet slots.
+	sweepStatusReady = "ready"
+
 	// segmentsWindowTTL is the per-window exec ceiling — expiry lands on the
 	// window-failure path, never a pass failure.
 	segmentsWindowTTL = 10 * time.Minute
@@ -122,7 +127,7 @@ func firstCandidateFleet(ctx context.Context, st *store.Store) ([]sweepEpisode, 
 func walkSweepItems(ctx context.Context, st *store.Store, libraryID int64) []sweepEpisode {
 	var out []sweepEpisode
 	for offset := 0; ; offset += browseWalkBatch {
-		batch, err := st.QueryItems(ctx, libraryID, "", "", false, browseWalkBatch, offset, access.System())
+		batch, err := st.QueryItems(ctx, libraryID, sweepStatusReady, "", false, browseWalkBatch, offset, access.System())
 		if err != nil {
 			slog.Warn("segments: item walk failed", "library", libraryID, "error", err)
 			return out
