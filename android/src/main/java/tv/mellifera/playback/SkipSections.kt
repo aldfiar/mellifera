@@ -85,10 +85,6 @@ fun skipToneOf(kind: SkipKind): SkipTone = when (kind) {
     SkipKind.Credits -> SKIP_TONE_CREDITS
 }
 
-/** How long the chip stays fully visible inside the range before it fades
- * (still rendered, just inert) — the SPA's SKIP_FADE_MS. */
-const val SKIP_FADE_MS = 4_000L
-
 /** The beat past the range's end the OK activation seeks to: clearing the
  * boundary keeps the (end-exclusive) range closed even if the player snaps
  * the playhead a frame short — the SPA's SKIP_SEEK_PAST_SECONDS. */

@@ -69,8 +69,9 @@ import tv.mellifera.ui.typeSmall
  * whatever AppState.screen is whenever the machine is not Idle, so playback
  * can start from browse (or any later screen) and leave no navigation
  * residue. Key law (5.9): the Active overlay owns every key through the
- * pure dpad routing (arrows seek ∓/±10s accelerating on hold, Ok reveals
- * the controls then toggles play/pause, Back dismisses the controls else
+ * pure dpad routing (arrows seek ∓/±10s accelerating on hold, Ok skips
+ * the presenting range when one presents, else reveals the controls then
+ * toggles play/pause, Back dismisses the controls else
  * pause-then-exit); on the other states Back exits the overlay. It reads
  * the timeline from the readout flow only (position/buffering never enter
  * AppState).
@@ -115,7 +116,7 @@ private fun ActiveOverlay(playback: PlayerOrchestration) {
     var controls by remember { mutableStateOf(ControlsVisibility.HIDDEN) }
     val readout by playback.readout.collectAsState()
     val ranges by playback.skipRanges.collectAsState()
-    val activeSkip = skipSectionAt(ranges, readout.positionMs / 1000.0)
+    val activeSkip = skipSectionPresentingAt(ranges, readout.positionMs / 1000.0)
 
     fun onAction(action: PlayerKeyAction) {
         when (action) {
@@ -123,10 +124,11 @@ private fun ActiveOverlay(playback: PlayerOrchestration) {
             PlayerKeyAction.ShowControls -> Unit
             PlayerKeyAction.CycleVoiceover -> playback.cycleVoiceover()
             PlayerKeyAction.TogglePlay -> {
-                // OK's law (D7): inside a served classified range the chip's
-                // activation wins — seek a beat past the range's end (which
-                // leaves the end-exclusive range); outside it, the
-                // reveal/toggle law stands.
+                // OK's law (D7): while a range presents — the SAME windowed
+                // lookup that renders the chip, so presence and skip law
+                // cannot disagree — the activation wins, seeking a beat past
+                // the range's end (which leaves the end-exclusive window);
+                // with nothing presenting, the reveal/toggle law stands.
                 val skip = activeSkip
                 if (skip != null) {
                     playback.seekTo(((skip.endSeconds + SKIP_SEEK_PAST_SECONDS) * 1000).toLong())
@@ -209,31 +211,50 @@ private fun ActiveOverlay(playback: PlayerOrchestration) {
             ControlsTitleBar(playback)
             ControlsBar(playback)
         }
-        activeSkip?.let { SkipChip(it) }
+        SkipChip(activeSkip)
         AutoNextCard(playback)
     }
 }
 
+/** The chip's exit fade: the window left, the last-presented copy fades out
+ * over this window instead of a single-frame snap — presentation detail of
+ * the composable alone, so the constant lives beside its only consumer. */
+private const val SKIP_EXIT_FADE_MS = 400L
+
 /**
- * The skip chip (D7, SkipChip.tsx): rendered ONLY while the playhead is
- * inside a served classified range and re-armed when a seek lands back
- * into one — the `active` key restarts the fade on every entry. The fade
- * law: fully opaque on entry, it holds [SKIP_FADE_MS] inside the range
- * (still rendered, just inert), then the alpha animates progressively to
- * transparent across a second [SKIP_FADE_MS] window — the SPA's
- * `transition-opacity duration-700` fade, never a single-frame snap. The
- * chip renders its kind's pastel tone ([skipToneOf]) on rounded-lg (4dp)
- * with a 1dp border. It takes no dpad focus: the overlay owns every key,
- * OK's in-range branch IS the activation.
+ * The skip chip (D7, SkipChip.tsx): fully opaque and live for the WHOLE
+ * presentation-window stay — no in-range fade, the chip never goes inert
+ * while its range still runs (the SPA's persistence law; the old 4 s
+ * auto-fade faded a chip whose range had not ended). On the range exit the
+ * LAST-presented copy fades out over [SKIP_EXIT_FADE_MS] — never a
+ * single-frame snap — and a re-entry (an adjacent range's overlapping
+ * pre-roll) clears the leaving copy immediately, so the next chip never
+ * waits behind a fade. The chip renders its kind's pastel tone
+ * ([skipToneOf]) on rounded-lg (4dp) with a 1dp border. It takes no dpad
+ * focus: the overlay owns every key, OK's in-range branch IS the
+ * activation.
  */
 @Composable
-private fun BoxScope.SkipChip(active: SkipSection) {
-    val tone = skipToneOf(active.kind)
-    val fade = remember(active) { Animatable(1f) }
+private fun BoxScope.SkipChip(active: SkipSection?) {
+    val displayed = remember { mutableStateOf(active) }
+    val fade = remember { Animatable(if (active != null) 1f else 0f) }
     LaunchedEffect(active) {
-        delay(SKIP_FADE_MS)
-        fade.animateTo(0f, tween(SKIP_FADE_MS.toInt()))
+        when (val next = active) {
+            // The window left: hold the last-presented range under the exit
+            // fade, then retire it. A mid-fade re-entry cancels this effect
+            // and swaps to the new range at full alpha — no fade wait.
+            null -> if (displayed.value != null) {
+                fade.animateTo(0f, tween(SKIP_EXIT_FADE_MS.toInt()))
+                displayed.value = null
+            }
+            else -> {
+                displayed.value = next
+                fade.snapTo(1f)
+            }
+        }
     }
+    val shown = displayed.value ?: return
+    val tone = skipToneOf(shown.kind)
     Column(
         modifier = Modifier
             .align(Alignment.BottomEnd)
@@ -243,7 +264,7 @@ private fun BoxScope.SkipChip(active: SkipSection) {
             .border(1.dp, tone.border, RoundedCornerShape(4.dp)),
     ) {
         Text(
-            active.kind.label,
+            shown.kind.label,
             fontSize = typeSmall(),
             color = tone.text,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
