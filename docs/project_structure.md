@@ -1,6 +1,6 @@
 # Project Structure
 
-<!-- wf:regen:stamp emitter=3 map_fp=composite:747e3a3fea21971d4a0dd8ce295a8aa9bfd72bd5c87f980126eac02bbd4bdd20 -->
+<!-- wf:regen:stamp emitter=3 map_fp=composite:0ad68378d9c314ebf5646e234973edb0318d4c63f557662065109e3c18ae82d4 -->
 
 <!-- wf:regen:annotations -->
 # Mellifera — Project Structure
@@ -1542,8 +1542,8 @@ mellifera/
 │   ├── gradlew
 │   ├── gradlew.bat
 │   └── settings.gradle.kts
-├── cmd/                 # 40 files
-│   └── mellifera/  # 40 files
+├── cmd/                 # 42 files
+│   └── mellifera/  # 42 files
 │       ├── browse_wiring.go
 │       ├── browse_wiring_test.go
 │       ├── chain_mute_test.go
@@ -1573,6 +1573,8 @@ mellifera/
 │       ├── retention_test.go
 │       ├── scanflight.go
 │       ├── scanflight_test.go
+│       ├── segments_sweep.go
+│       ├── segments_sweep_test.go
 │       ├── served.go
 │       ├── served_test.go
 │       ├── suppression_test.go
@@ -1597,7 +1599,7 @@ mellifera/
 │   ├── prior-art.md
 │   ├── project_structure.md
 │   └── ui-roadmap.md
-├── internal/            # 365 files
+├── internal/            # 368 files
 │   ├── access/        # 5 files
 │   │   ├── context.go
 │   │   ├── context_test.go
@@ -1902,6 +1904,10 @@ mellifera/
 │   │   ├── series_test.go
 │   │   ├── sweep_items_test.go
 │   │   └── sweep_truncated_stream_test.go
+│   ├── segments/      # 3 files
+│   │   ├── detect_test.go
+│   │   ├── doc.go
+│   │   └── segments.go
 │   ├── sourcestate/   # 1 files
 │   │   └── sourcestate.go
 │   ├── store/         # 36 files
@@ -1990,7 +1996,7 @@ mellifera/
 │       ├── dist/               # 3 files
 │       │   ├── assets/     # 2 files
 │       │   │   ├── index-CoiO5pv9.css
-│       │   │   └── index-Do3fD89a.js
+│       │   │   └── index-qYO816EP.js
 │       │   └── index.html
 │       ├── apk.go
 │       ├── apk_test.go
@@ -2368,10 +2374,10 @@ mellifera/
 | android/src/test/java/tv/mellifera/playback/ | 8 |
 | android/src/test/java/tv/mellifera/state/ | 3 |
 | android/src/test/java/tv/mellifera/ui/ | 5 |
-| cmd/ | 40 |
-| cmd/mellifera/ | 40 |
+| cmd/ | 42 |
+| cmd/mellifera/ | 42 |
 | docs/ | 12 |
-| internal/ | 365 |
+| internal/ | 368 |
 | internal/access/ | 5 |
 | internal/api/ | 91 |
 | internal/api/testdata/ | 3 |
@@ -2398,6 +2404,7 @@ mellifera/
 | internal/refusal/ | 1 |
 | internal/relay/ | 1 |
 | internal/scan/ | 12 |
+| internal/segments/ | 3 |
 | internal/sourcestate/ | 1 |
 | internal/store/ | 36 |
 | internal/stream/ | 32 |
