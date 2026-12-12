@@ -131,7 +131,7 @@ private fun ActiveOverlay(playback: PlayerOrchestration) {
                 // with nothing presenting, the reveal/toggle law stands.
                 val skip = activeSkip
                 if (skip != null) {
-                    playback.seekTo(((skip.endSeconds + SKIP_SEEK_PAST_SECONDS) * 1000).toLong())
+                    playback.skipTo(skip)
                 } else {
                     playback.playPause()
                 }
