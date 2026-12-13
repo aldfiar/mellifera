@@ -239,20 +239,36 @@ The watched ✓ stays the art-corner mark.
 ### Requirement: Watch-flow affordances on TV
 
 The player overlay's controls layer SHALL mirror the SPA's shipped
-affordances: OK-revealed info blocks (episode title/description, cast, series
-About — the served metadata projection only, absent → absent), a skip chip
-(intro or credits) while the playhead is inside a served classified range,
-and an auto-next card on an episode's ended edge whose countdown seconds come
-from the served watch-defaults — no usable served value means no countdown
-and never autoplay. No TV-specific wire shapes. The passive overlays
-(preparing/polling/dead) exit on Back — never a trap — and a served
-voiceovers list is cyclable by the audio-track key within the plan's pick
-space.
+affordances: OK-revealed info blocks (episode title/description, cast,
+series About — the served metadata projection only, absent → absent), a
+skip chip (intro or credits) that presents from ten seconds before a
+served classified range's start through its end — chapter- and
+marker-kind alike — that stays fully visible for the whole in-range stay
+and unmounts behind a short exit fade when the playhead leaves the range,
+and an auto-next card on an episode's ended edge whose countdown seconds
+come from the served watch-defaults — no usable served value means no
+countdown and never autoplay. The chip's activation — OK inside the
+range's presentation window — seeks past the range's end, is re-asserted
+once when the post-skip landing puts the playhead back inside the same
+range with no user seek in between, and never fights a user seek. No
+TV-specific wire shapes. The passive overlays (preparing/polling/dead)
+exit on Back — never a trap — and a served voiceovers list is cyclable by
+the audio-track key within the plan's pick space.
 
 #### Scenario: Skip chip appears in range
 
-- **WHEN** playback is inside a parsed skip section and controls are revealed
-- **THEN** a «Пропустить вступление» chip renders and seeks past the range on OK
+- **WHEN** playback is inside a parsed skip section — chapter or marker — or inside its pre-roll window
+- **THEN** the «Пропустить вступление» (or «Пропустить титры») chip renders and OK seeks past the range, whether or not the controls layer is revealed (the routing law is the player-controls requirement's)
+
+#### Scenario: Chip holds for the whole stay
+
+- **WHEN** playback remains inside the served range well past any earlier fade window
+- **THEN** the chip remains fully visible — no in-range fade runs on TV
+
+#### Scenario: TV landing re-assert
+
+- **WHEN** OK activates the skip and the next playhead readout still sits inside the same range with no user seek in between
+- **THEN** the player re-seeks past the range's end exactly once — a later stuck readout triggers nothing
 
 #### Scenario: Info blocks are field-driven
 
@@ -518,9 +534,11 @@ muted text; the active chip SHALL invert — solid #F8FAFC surface with
 #020617 text. The player's skip chips SHALL render the SPA per-kind pastels
 (intro sky, credits violet) as a light pastel surface with its dark kind
 text inside a rounded bordered card; the auto-next card SHALL render the
-emerald pastel the same way. The skip chip's exit SHALL fade — its opacity
-animates progressively down to transparent across the fade window — never a
-one-frame snap.
+emerald pastel the same way. The skip chip SHALL hold fully opaque for its
+whole in-range stay; only its exit SHALL fade — when the playhead leaves
+the range its opacity animates progressively down to transparent across a
+short exit window, never a one-frame snap — and no fade SHALL run while
+the playhead remains inside the range.
 
 #### Scenario: Idle chip renders the pill
 
@@ -532,10 +550,15 @@ one-frame snap.
 - **WHEN** a chip is the active selection
 - **THEN** it renders the solid #F8FAFC surface with #020617 text
 
+#### Scenario: Skip chip holds fully opaque
+
+- **WHEN** the skip chip has been visible inside a served range past four seconds
+- **THEN** it remains fully opaque — no in-range fade runs while the playhead stays inside
+
 #### Scenario: Skip chip fades progressively
 
-- **WHEN** the skip chip has been visible inside a served range for the fade window
-- **THEN** its opacity has decreased progressively across the window, reaching transparent at its end — never an instant disappearance
+- **WHEN** the playhead leaves the served range
+- **THEN** the chip's opacity animates progressively down to transparent across the short exit window — never a one-frame snap, and never while the playhead remains inside the range
 
 ### Requirement: Geometry parity law
 
@@ -712,7 +735,9 @@ inventing one would break the served-names law); a seek bar 6dp thick with
 a 14dp knob at the playhead (accent fill
 kept); the clock at READOUT, the key-hint legend at SMALL, info headings at
 SMALL with body lines at META, and the voiceover line at META. The auto-hide
-timing and the key routing (arrows seek, OK toggles/reveals) are unchanged.
+timing and the key routing (arrows seek; OK toggles/reveals — except with
+the playhead inside a served classified range's presentation window, where
+OK skips past the range regardless of the controls layer) are unchanged.
 
 #### Scenario: Title header renders from served blocks
 
@@ -728,6 +753,16 @@ timing and the key routing (arrows seek, OK toggles/reveals) are unchanged.
 
 - **WHEN** the controls are revealed and the hide window elapses without input
 - **THEN** the controls hide on the same timing as before this change
+
+#### Scenario: OK in range skips with controls hidden
+
+- **WHEN** the playhead sits inside a served classified range's presentation window with the controls layer hidden and OK is pressed
+- **THEN** the player skips past the range's end — no reveal step first; outside the window today's law stands (hidden → reveal, shown → toggle)
+
+#### Scenario: Pause stays on the media key
+
+- **WHEN** the playhead is inside the window with the controls layer hidden and the PlayPause media key is pressed
+- **THEN** playback toggles — the OK skip does not take over pause
 
 ### Requirement: Photo tile fit-over-blur rendering
 
@@ -826,6 +861,7 @@ events, or client-side derivations of server judgments.
 
 - **WHEN** the served answer names a pack the declared caps cannot decode (an over-declared codec fails on the device) — or any served answer disagrees with the device's real capability
 - **THEN** the shipped failure surfaces handle it — the video-error event, the honest banner, the failed affordance — exactly as before; the declaration never suppresses a device-side failure
+
 ### Requirement: Restricted libraries never render on the TV
 
 The TV authenticates as a device principal, so the restricted floor decides

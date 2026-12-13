@@ -1,5 +1,6 @@
 package tv.mellifera.playback
 
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -106,6 +107,11 @@ class PlayerOrchestration(
     private val delayer: suspend (Long) -> Unit = { delay(it) },
     private val onExitRefresh: suspend () -> Unit = {},
     private val onUnauthorized: () -> Unit = {},
+    /**
+     * The landing guard's clock — monotonic elapsed time in production, the
+     * same injected-clock law as [delayer] (never a real clock in JVM tests).
+     */
+    private val nowMillis: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
     private val _state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -172,6 +178,7 @@ class PlayerOrchestration(
 
     private var countdownJob: Job? = null
     private var tickerJob: Job? = null
+    private var guardJob: Job? = null
     private var currentItem: String? = null
 
     /**
@@ -181,6 +188,14 @@ class PlayerOrchestration(
      * track; the pick itself never enters AppState.
      */
     private var voiceoverPick = 0
+
+    /**
+     * The landing re-assert (SkipLandingGuard — pure law, clock-injected):
+     * armed only by [skipTo], canceled by every other seek entry, answered
+     * at most once by the readout collector in [syncTicker]. Session-scoped
+     * like [_skipRanges] — a departure disarms it with the collector.
+     */
+    private val landingGuard = SkipLandingGuard(nowMillis)
 
     init {
         controller.setEventConsumer { onPlayerEvent(it) }
@@ -212,12 +227,29 @@ class PlayerOrchestration(
      * playback — a seek is live playback again). */
     fun seekBy(deltaMs: Long) {
         closeEndedEdge()
+        landingGuard.cancel()
         controller.seekBy(deltaMs)
     }
 
     fun seekTo(positionMs: Long) {
         closeEndedEdge()
+        landingGuard.cancel()
         controller.seekTo(positionMs)
+    }
+
+    /**
+     * The skip chip's OK activation: seeks a beat past [range]'s end (which
+     * leaves the end-exclusive range) and arms the landing guard over the
+     * WHOLE range atomically — one entry on the single seek funnel, so the
+     * activation and its re-assert law cannot disagree. If the playhead
+     * snaps or stalls back inside the range, the readout collector re-seeks
+     * it past the end exactly once; any OTHER seek entry disarms the guard
+     * first, so a user correction always wins.
+     */
+    fun skipTo(range: SkipSection) {
+        closeEndedEdge()
+        landingGuard.arm(range.startSeconds, range.endSeconds)
+        controller.seekTo(((range.endSeconds + SKIP_SEEK_PAST_SECONDS) * 1000).toLong())
     }
 
     /**
@@ -378,6 +410,7 @@ class PlayerOrchestration(
             _skipRanges.value = emptyList()
             _voiceovers.value = emptyList()
             voiceoverPick = 0
+            landingGuard.cancel()
             closeEndedEdge()
         }
         syncTicker()
@@ -528,7 +561,14 @@ class PlayerOrchestration(
     private fun isPolling(): Boolean =
         (_state.value as? PlaybackState.Starting)?.phase == Phase.Polling
 
-    /** The ticker lives exactly while Active — position leaves with the session. */
+    /**
+     * The ticker lives exactly while Active — position leaves with the
+     * session. The landing guard rides the same lifecycle through its own
+     * readout collector: the progress ticker's [SAMPLE_PERIOD_MS] cadence
+     * outruns the guard's 2 s window, so the re-assert check must see every
+     * player readout, not one sample per flush period; the collector answers
+     * the guard once (its own re-seek) and the pure law never repeats.
+     */
     private fun syncTicker() {
         val active = _state.value is PlaybackState.Active
         if (active && tickerJob == null) {
@@ -538,9 +578,20 @@ class PlayerOrchestration(
                     currentItem?.let { flush(it) }
                 }
             }
-        } else if (!active) {
+        }
+        if (active && guardJob == null) {
+            guardJob = scope.launch {
+                controller.readout.collect { r ->
+                    val target = landingGuard.readout(r.positionMs / 1000.0) ?: return@collect
+                    controller.seekTo((target * 1000).toLong())
+                }
+            }
+        }
+        if (!active) {
             tickerJob?.cancel()
             tickerJob = null
+            guardJob?.cancel()
+            guardJob = null
         }
     }
 

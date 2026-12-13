@@ -6,7 +6,8 @@ import org.junit.Test
 
 /**
  * The player key routing law (5.9), pure: seek acceleration on hold, the
- * Ok reveal-then-toggle branch, and the Back dismiss-vs-pause-exit branch.
+ * Ok skip-activation/reveal-then-toggle branch, and the Back
+ * dismiss-vs-pause-exit branch.
  */
 class KeyRoutingTest {
 
@@ -47,6 +48,43 @@ class KeyRoutingTest {
         assertEquals(
             PlayerKeyAction.TogglePlay,
             routePlayerKey(DpadKey.PlayPause, controlsShown = true),
+        )
+    }
+
+    @Test
+    fun ok_skips_in_range_regardless_of_controls_visibility() {
+        // While a skip range presents, Ok IS the skip activation (the chip
+        // is on screen): it toggles play/pause — the onAction branch seeks
+        // past the range — whether the control layer is revealed or not.
+        assertEquals(
+            PlayerKeyAction.TogglePlay,
+            routePlayerKey(DpadKey.Ok, controlsShown = false, inRange = true),
+        )
+        assertEquals(
+            PlayerKeyAction.TogglePlay,
+            routePlayerKey(DpadKey.Ok, controlsShown = true, inRange = true),
+        )
+        // Nothing presenting: today's law stands unchanged.
+        assertEquals(
+            PlayerKeyAction.ShowControls,
+            routePlayerKey(DpadKey.Ok, controlsShown = false, inRange = false),
+        )
+        assertEquals(
+            PlayerKeyAction.TogglePlay,
+            routePlayerKey(DpadKey.Ok, controlsShown = true, inRange = false),
+        )
+        // Only Ok reads the range: Back and PlayPause route as before.
+        assertEquals(
+            PlayerKeyAction.DismissControls,
+            routePlayerKey(DpadKey.Back, controlsShown = true, inRange = true),
+        )
+        assertEquals(
+            PlayerKeyAction.PauseExit,
+            routePlayerKey(DpadKey.Back, controlsShown = false, inRange = true),
+        )
+        assertEquals(
+            PlayerKeyAction.TogglePlay,
+            routePlayerKey(DpadKey.PlayPause, controlsShown = false, inRange = true),
         )
     }
 

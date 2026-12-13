@@ -1,0 +1,3 @@
+schema: lite
+created: 2026-12-12
+goal: Make the skip affordance reliable and persistent on web SPA and Android TV
