@@ -37,15 +37,6 @@ fun Modifier.tvInitialFocus(): Modifier {
 }
 
 /**
- * The SPA :focus-visible ring color — --ring resolves to #C9CDDC
- * (hsl 227.4 21.3% 82.5%, web/src/styles/index.css .dark — the lifted-ink
- * family's ring tone). Private to Focus.kt — the ring color lives beside its
- * consumer; promoting it into the Colors.kt token home is a one-line
- * follow-up, not a call-site sweep.
- */
-private val RingSlate = Color(0xFFC9CDDC)
-
-/**
  * The SPA html.tv :focus-visible outline-width law in device px
  * (web/src/styles/index.css html.tv block: clamp(calc(2px / dpr), 0.2vw,
  * calc(5px / dpr))): the ÷dpr bounds floor to whole device px, the 0.2vw
@@ -81,21 +72,23 @@ private fun tvFocusRingOffset(viewportWidthPx: Float): Float {
 fun railFocusRingWidthPx(density: Float): Float = 2f * density
 
 /**
- * The focus VISUAL law (SPA html.tv :focus-visible): a slate ring drawn
- * OUTSIDE the element with an offset — never a scale, never a fill — its
- * width from [tvFocusRingWidth], its offset from the SPA clamp(2px, 0.2vw,
- * 4px) law, and it follows the element's own [shape] (the 6dp corner
- * default; pill chips pass their pill). drawBehind keeps the ring out of
- * layout entirely — the CSS outline's own property; a scroll viewport can
- * clip it exactly like an SPA outline. Apply alongside the element's own
- * clickability. The collections rail's rows are the one exception — they
- * read [tvRailFocusStyle], never this.
+ * The focus VISUAL law (SPA html.tv :focus-visible): a ring drawn OUTSIDE
+ * the element with an offset — never a scale, never a fill — its width from
+ * [tvFocusRingWidth], its offset from the SPA clamp(2px, 0.2vw, 4px) law,
+ * its color the mode's [MelliferaTokens.ring] role (SPA --ring), and it
+ * follows the element's own [shape] (the 6dp corner default; pill chips
+ * pass their pill). drawBehind keeps the ring out of layout entirely — the
+ * CSS outline's own property; a scroll viewport can clip it exactly like an
+ * SPA outline. Apply alongside the element's own clickability. The
+ * collections rail's rows are the one exception — they read
+ * [tvRailFocusStyle], never this.
  */
 @Composable
 fun Modifier.tvFocusStyle(shape: Shape = RoundedCornerShape(6.dp)): Modifier {
     val density = LocalDensity.current
     val viewportWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
-    return tvFocusRing(shape, tvFocusRingWidth(density.density, viewportWidthPx), RingSlate)
+    val ring = LocalMelliferaTokens.current.ring
+    return tvFocusRing(shape, tvFocusRingWidth(density.density, viewportWidthPx), ring)
 }
 
 /**
@@ -104,8 +97,8 @@ fun Modifier.tvFocusStyle(shape: Shape = RoundedCornerShape(6.dp)): Modifier {
  * (the caller passes its own dot color; the settings row's empty-module
  * case resolves the neutral default pastel) — drawn with the SAME
  * outside-offset outline geometry as [tvFocusStyle]. Every OTHER focusable
- * keeps the slate law; this modifier belongs to the collections rail's rows
- * alone.
+ * keeps the token-role law; this modifier belongs to the collections rail's
+ * rows alone.
  */
 @Composable
 fun Modifier.tvRailFocusStyle(ringColor: Color, shape: Shape = RoundedCornerShape(4.dp)): Modifier {

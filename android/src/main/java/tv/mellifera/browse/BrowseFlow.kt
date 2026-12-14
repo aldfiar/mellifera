@@ -15,10 +15,7 @@ import tv.mellifera.net.LibrarySummaryResponse
 import tv.mellifera.net.MelliferaApi
 import tv.mellifera.net.SeriesDto
 import tv.mellifera.nav.firstUnwatchedEpisode
-import tv.mellifera.ui.dotAudio
-import tv.mellifera.ui.dotImage
-import tv.mellifera.ui.dotSerial
-import tv.mellifera.ui.dotTv
+import tv.mellifera.ui.TypeAccents
 
 /**
  * The module-label law (5.14 — the SPA's default-dot law, Sidebar.tsx
@@ -39,20 +36,20 @@ internal fun moduleLabel(moduleId: String): String = when (moduleId) {
  * the card's ✓ glyph; the in-progress bar reads its own fill/track tokens;
  * an unknown id falls to the
  * SPA's default dot pastel (the watched-mark color — type-agnostic), never
- * a blank. State colors ride this pastel map; `tvAccent` is not part of it —
- * it marks the selected card's name tint in browse.
+ * a blank. State colors ride this pastel map; the selectionAccent role is
+ * not part of it — it marks the selected card's name tint in browse.
  */
 internal fun typeAccent(moduleId: String): Color = when (moduleId) {
-    "serial" -> dotSerial
-    "tv" -> dotTv
-    "image" -> dotImage
-    "audio" -> dotAudio
+    "serial" -> TypeAccents.serial
+    "tv" -> TypeAccents.tv
+    "image" -> TypeAccents.image
+    "audio" -> TypeAccents.audio
     else -> DEFAULT_TYPE_ACCENT
 }
 
 /** The SPA's default dot pastel (styles/index.css .watched-mark) — the
- * token-home [tv.mellifera.ui.dotAudio]. */
-internal val DEFAULT_TYPE_ACCENT = dotAudio
+ * token-home [TypeAccents.default]. */
+internal val DEFAULT_TYPE_ACCENT = TypeAccents.default
 
 /**
  * The browse session state: the served collections, the current collection's

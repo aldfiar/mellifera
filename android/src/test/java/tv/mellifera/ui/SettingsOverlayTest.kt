@@ -39,12 +39,21 @@ class SettingsOverlayTest {
     }
 
     @Test
+    fun theme_ring_rides_the_enum_order() {
+        assertEquals(
+            listOf(ThemeMode.DARK to "Тёмная", ThemeMode.LIGHT to "Светлая"),
+            THEME_OPTIONS.map { it to it.label },
+        )
+    }
+
+    @Test
     fun row_model_rides_the_settings_order() {
         assertEquals(
             listOf(
                 "Масштаб интерфейса",
                 "Постеров в ряду",
                 "Эпизодов в ряду",
+                "Тема",
                 "Поделиться диагностикой",
                 "Сервер",
                 "Отвязать устройство",
@@ -156,17 +165,17 @@ class SettingsOverlayTest {
     fun scale_row_cycles_live_on_direction_and_ok() {
         assertEquals(
             SettingsEffect.SetScale(UiScaleMode.LARGE),
-            settingsEffect(SettingsRow.Scale, SettingsAct.Cycle(true), UiScaleMode.REGULAR, 4, 2),
+            settingsEffect(SettingsRow.Scale, SettingsAct.Cycle(true), UiScaleMode.REGULAR, 4, 2, ThemeMode.DARK),
         )
         assertEquals(
             SettingsEffect.SetScale(UiScaleMode.COMPACT),
-            settingsEffect(SettingsRow.Scale, SettingsAct.Cycle(false), UiScaleMode.REGULAR, 4, 2),
+            settingsEffect(SettingsRow.Scale, SettingsAct.Cycle(false), UiScaleMode.REGULAR, 4, 2, ThemeMode.DARK),
         )
         // OK on a cycle row is a forward step (the «cycles on OK or
         // LEFT/RIGHT» law).
         assertEquals(
             SettingsEffect.SetScale(UiScaleMode.LARGE),
-            settingsEffect(SettingsRow.Scale, SettingsAct.Activate, UiScaleMode.REGULAR, 4, 2),
+            settingsEffect(SettingsRow.Scale, SettingsAct.Activate, UiScaleMode.REGULAR, 4, 2, ThemeMode.DARK),
         )
     }
 
@@ -174,15 +183,15 @@ class SettingsOverlayTest {
     fun poster_row_cycles_with_absence_as_auto() {
         assertEquals(
             SettingsEffect.SetPosterColumns(4),
-            settingsEffect(SettingsRow.PosterColumns, SettingsAct.Cycle(true), UiScaleMode.REGULAR, null, 2),
+            settingsEffect(SettingsRow.PosterColumns, SettingsAct.Cycle(true), UiScaleMode.REGULAR, null, 2, ThemeMode.DARK),
         )
         assertEquals(
             SettingsEffect.SetPosterColumns(7),
-            settingsEffect(SettingsRow.PosterColumns, SettingsAct.Cycle(false), UiScaleMode.REGULAR, null, 2),
+            settingsEffect(SettingsRow.PosterColumns, SettingsAct.Cycle(false), UiScaleMode.REGULAR, null, 2, ThemeMode.DARK),
         )
         assertEquals(
             SettingsEffect.SetPosterColumns(null),
-            settingsEffect(SettingsRow.PosterColumns, SettingsAct.Activate, UiScaleMode.REGULAR, 7, 2),
+            settingsEffect(SettingsRow.PosterColumns, SettingsAct.Activate, UiScaleMode.REGULAR, 7, 2, ThemeMode.DARK),
         )
     }
 
@@ -190,11 +199,33 @@ class SettingsOverlayTest {
     fun episode_row_cycles_with_absence_as_auto() {
         assertEquals(
             SettingsEffect.SetEpisodeColumns(2),
-            settingsEffect(SettingsRow.EpisodeColumns, SettingsAct.Cycle(true), UiScaleMode.REGULAR, 4, null),
+            settingsEffect(SettingsRow.EpisodeColumns, SettingsAct.Cycle(true), UiScaleMode.REGULAR, 4, null, ThemeMode.DARK),
         )
         assertEquals(
             SettingsEffect.SetEpisodeColumns(null),
-            settingsEffect(SettingsRow.EpisodeColumns, SettingsAct.Activate, UiScaleMode.REGULAR, 4, 4),
+            settingsEffect(SettingsRow.EpisodeColumns, SettingsAct.Activate, UiScaleMode.REGULAR, 4, 4, ThemeMode.DARK),
+        )
+    }
+
+    @Test
+    fun theme_row_cycles_the_mode_ring_both_ways_and_on_ok() {
+        assertEquals(
+            SettingsEffect.SetTheme(ThemeMode.LIGHT),
+            settingsEffect(SettingsRow.Theme, SettingsAct.Cycle(true), UiScaleMode.REGULAR, null, null, ThemeMode.DARK),
+        )
+        assertEquals(
+            SettingsEffect.SetTheme(ThemeMode.DARK),
+            settingsEffect(SettingsRow.Theme, SettingsAct.Cycle(false), UiScaleMode.REGULAR, null, null, ThemeMode.LIGHT),
+        )
+        // OK is a forward step; from LIGHT it wraps back to DARK (the
+        // dark→light→dark law).
+        assertEquals(
+            SettingsEffect.SetTheme(ThemeMode.LIGHT),
+            settingsEffect(SettingsRow.Theme, SettingsAct.Activate, UiScaleMode.REGULAR, null, null, ThemeMode.DARK),
+        )
+        assertEquals(
+            SettingsEffect.SetTheme(ThemeMode.DARK),
+            settingsEffect(SettingsRow.Theme, SettingsAct.Activate, UiScaleMode.REGULAR, null, null, ThemeMode.LIGHT),
         )
     }
 
@@ -202,17 +233,17 @@ class SettingsOverlayTest {
     fun action_rows_fire_on_ok_and_swallow_the_directions() {
         assertEquals(
             SettingsEffect.ShareDiagnostics,
-            settingsEffect(SettingsRow.ShareDiagnostics, SettingsAct.Activate, UiScaleMode.REGULAR, null, null),
+            settingsEffect(SettingsRow.ShareDiagnostics, SettingsAct.Activate, UiScaleMode.REGULAR, null, null, ThemeMode.DARK),
         )
         assertEquals(
             SettingsEffect.UnlinkDevice,
-            settingsEffect(SettingsRow.Unlink, SettingsAct.Activate, UiScaleMode.REGULAR, null, null),
+            settingsEffect(SettingsRow.Unlink, SettingsAct.Activate, UiScaleMode.REGULAR, null, null, ThemeMode.DARK),
         )
         assertTrue(
             listOf(SettingsAct.Cycle(true), SettingsAct.Cycle(false)).all {
-                settingsEffect(SettingsRow.ShareDiagnostics, it, UiScaleMode.REGULAR, null, null) ==
+                settingsEffect(SettingsRow.ShareDiagnostics, it, UiScaleMode.REGULAR, null, null, ThemeMode.DARK) ==
                     SettingsEffect.None &&
-                    settingsEffect(SettingsRow.Unlink, it, UiScaleMode.REGULAR, null, null) ==
+                    settingsEffect(SettingsRow.Unlink, it, UiScaleMode.REGULAR, null, null, ThemeMode.DARK) ==
                     SettingsEffect.None
             },
         )
@@ -223,7 +254,7 @@ class SettingsOverlayTest {
         for (act in listOf(SettingsAct.Cycle(true), SettingsAct.Cycle(false), SettingsAct.Activate)) {
             assertEquals(
                 SettingsEffect.None,
-                settingsEffect(SettingsRow.Server, act, UiScaleMode.REGULAR, null, null),
+                settingsEffect(SettingsRow.Server, act, UiScaleMode.REGULAR, null, null, ThemeMode.DARK),
             )
         }
     }

@@ -3,6 +3,7 @@ package tv.mellifera.pairing
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import tv.mellifera.ui.ThemeMode
 import tv.mellifera.ui.UiScaleMode
 
 /**
@@ -89,5 +90,29 @@ class SessionStoreTest {
         backing.put("grid_columns", "not-a-number")
         assertNull(store.readUiScale())
         assertNull(store.readGridColumns())
+    }
+
+    @Test
+    fun theme_key_round_trip() {
+        val backing = InMemorySessionBacking()
+        val store = SessionStore(backing)
+
+        // Absence: a fresh install reads no mode — first run needs no setup.
+        assertNull(store.readThemeMode())
+
+        // The spellings are the persisted contract: dark|light lowercase;
+        // every mode round-trips through a fresh store.
+        store.writeThemeMode(ThemeMode.LIGHT)
+        assertEquals("light", backing.get("theme"))
+        assertEquals(ThemeMode.LIGHT, SessionStore(backing).readThemeMode())
+
+        store.writeThemeMode(ThemeMode.DARK)
+        assertEquals("dark", backing.get("theme"))
+        assertEquals(ThemeMode.DARK, SessionStore(backing).readThemeMode())
+
+        // An unknown stored value is absence-equivalent: the caller's
+        // decode floors to dark, never crashes the shell.
+        backing.put("theme", "sepia")
+        assertNull(store.readThemeMode())
     }
 }

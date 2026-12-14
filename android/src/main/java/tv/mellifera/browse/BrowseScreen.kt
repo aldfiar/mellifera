@@ -85,26 +85,20 @@ import tv.mellifera.home.entryLandsOnHome
 import tv.mellifera.net.ItemDto
 import tv.mellifera.net.SeriesDto
 import tv.mellifera.ui.LocalGridPrefs
+import tv.mellifera.ui.LocalMelliferaTokens
 import tv.mellifera.ui.LocalUiScale
 import tv.mellifera.ui.chipHeight
 import tv.mellifera.ui.railPanelWidth
 import tv.mellifera.ui.railRowHeight
 import tv.mellifera.ui.SettingsOverlay
+import tv.mellifera.ui.TypeAccents
 import tv.mellifera.ui.typeBody
 import tv.mellifera.ui.typeDisplay
 import tv.mellifera.ui.typeHeading
 import tv.mellifera.ui.typeMeta
 import tv.mellifera.ui.typeSmall
-import tv.mellifera.ui.AppCanvas
-import tv.mellifera.ui.chipActiveBg
-import tv.mellifera.ui.chipActiveText
-import tv.mellifera.ui.inProgressFill
-import tv.mellifera.ui.inProgressTrack
-import tv.mellifera.ui.railBorder
 import tv.mellifera.ui.requestFocusSafely
-import tv.mellifera.ui.tvAccent
 import tv.mellifera.ui.tvFocusStyle
-import tv.mellifera.ui.tvMuted
 import tv.mellifera.ui.tvRailFocusStyle
 
 /**
@@ -498,7 +492,7 @@ private fun SeriesGrid(
                 Text(
                     moduleLabel(library.moduleId),
                     fontSize = typeMeta(),
-                    color = chipActiveText,
+                    color = LocalMelliferaTokens.current.chipActiveText,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(accent)
@@ -675,7 +669,7 @@ private fun EmptyCollection() {
         "В коллекции пока нет элементов",
         fontSize = typeBody(),
         modifier = Modifier.padding(top = 8.dp),
-        color = tvMuted,
+        color = LocalMelliferaTokens.current.mutedFg,
     )
 }
 
@@ -1075,11 +1069,12 @@ private fun FolderChip(
     onDirection: (DpadKey) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = LocalMelliferaTokens.current
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .then(if (active) Modifier.background(chipActiveBg) else Modifier)
-            .border(1.dp, railBorder, RoundedCornerShape(50))
+            .then(if (active) Modifier.background(tokens.chipActiveBg) else Modifier)
+            .border(1.dp, tokens.border, RoundedCornerShape(50))
             .onFocusChanged { if (it.isFocused) onFocused() }
             .onKeyEvent { event -> routeDirectionEvent(event, onDirection) }
             .clickable(onClick = onClick)
@@ -1091,13 +1086,13 @@ private fun FolderChip(
         Text(
             label,
             fontSize = typeSmall(),
-            color = if (active) chipActiveText else tvMuted,
+            color = if (active) tokens.chipActiveText else tokens.mutedFg,
         )
         if (count != null) {
             Text(
                 count.toString(),
                 fontSize = typeMeta(),
-                color = if (active) chipActiveText else tvMuted,
+                color = if (active) tokens.chipActiveText else tokens.mutedFg,
             )
         }
     }
@@ -1130,9 +1125,10 @@ private fun FolderChip(
  * row's body opens, the rail closes into it, and a body that cannot open
  * keeps the rail + focus).
  *
- * Presentation (14.1, amendment §B): the panel is [AppCanvas] at
- * [railPanelWidth] (96dp at Компактный/Обычный, 112dp at Крупный) with a
- * 1dp end-edge [railBorder] border — D11's rail scrim is retired; the flow
+ * Presentation (14.1, amendment §B): the panel is the canvas role
+ * ([MelliferaTokens.canvas]) at [railPanelWidth] (96dp at Компактный/Обычный,
+ * 112dp at Крупный) with a 1dp end-edge border role ([MelliferaTokens.border])
+ * — D11's rail scrim is retired; the flow
  * laws (slide-in 5.15, hidden-by-default, focus restore) stand untouched.
  * The focused row's ring is the design's rail-scoped exception
  * ([tvRailFocusStyle]): a fixed 2dp band in the row's module type-pastel —
@@ -1153,7 +1149,7 @@ private fun CollectionsRail(
         modifier = Modifier
             .fillMaxHeight()
             .width(railPanelWidth(uiScale))
-            .background(AppCanvas),
+            .background(LocalMelliferaTokens.current.canvas),
     ) {
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -1223,7 +1219,7 @@ private fun CollectionsRail(
             // clamp laws hold by construction. Its OK opens the overlay,
             // never a collection body.
             item(key = "settings-divider") {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(railBorder))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(LocalMelliferaTokens.current.border))
             }
             item(key = "settings") {
                 val requester = remember { FocusRequester() }
@@ -1264,7 +1260,7 @@ private fun CollectionsRail(
             }
         }
         // The panel's end-edge border (14.1 — the SPA .side border-right).
-        Box(Modifier.fillMaxHeight().width(1.dp).background(railBorder))
+        Box(Modifier.fillMaxHeight().width(1.dp).background(LocalMelliferaTokens.current.border))
     }
 }
 
@@ -1322,13 +1318,13 @@ private const val SWAP_RETRY_FRAMES = 60
 
 /**
  * One bordered rounded card (14.1 — the mockup's card anatomy, the SPA
- * SideColl's colors): a 1dp [railBorder] border at 4dp radius (SPA
- * --radius ÷ 2), a 4dp module dot in the type pastel (the D3 map = SPA
- * dotClass), the name at TYPE_META (.clink ÷ 2) — [tvAccent] when selected
- * (the existing law), [tvMuted] otherwise — and the count TYPE_META
- * [tvMuted] (.cnt). The FOCUS law rides the caller's [tvRailFocusStyle] —
+ * SideColl's colors): a 1dp border role at 4dp radius (SPA --radius ÷ 2),
+ * a 4dp module dot in the type pastel (the D3 map = SPA dotClass), the name
+ * at TYPE_META (.clink ÷ 2) — the selectionAccent role when selected (the
+ * existing law), the mutedFg role otherwise — and the count TYPE_META
+ * mutedFg (.cnt). The FOCUS law rides the caller's [tvRailFocusStyle] —
  * the rail-scoped exception: a 2dp ring in the row's module type-pastel
- * ([dot]) at this row's own 4dp corner — plus the .clink-active slate fill
+ * ([dot]) at this row's own 4dp corner — plus the .clink-active sunken fill
  * over the panel bg. Field-driven: a blank name renders nothing; the
  * module label is always readable (moduleLabel's law); the count renders
  * ONLY when a summary answered — no count yet, no count block.
@@ -1347,6 +1343,7 @@ private fun RailRow(
 ) {
     val cardShape = RoundedCornerShape(4.dp)
     var focused by remember { mutableStateOf(false) }
+    val tokens = LocalMelliferaTokens.current
     Column(
         modifier = modifier
             .onFocusChanged {
@@ -1366,8 +1363,8 @@ private fun RailRow(
             // The mode-derived rail row height: every row's card is the
             // same height at any data state, riding the scale tier.
             .height(railRowHeight(LocalUiScale.current))
-            .background(if (focused) Color(0xFF232739) else Color.Transparent, cardShape)
-            .border(1.dp, railBorder, cardShape)
+            .background(if (focused) tokens.surfaceSunken else Color.Transparent, cardShape)
+            .border(1.dp, tokens.border, cardShape)
             // The TV collection card's padding (SPA Home.tsx:266 p-4 16px ÷ 2)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.Center,
@@ -1382,7 +1379,7 @@ private fun RailRow(
                     // wrap — a long Cyrillic name must not grow the card.
                     overflow = TextOverflow.Ellipsis,
                     fontSize = typeMeta(),
-                    color = if (selected) tvAccent else tvMuted,
+                    color = if (selected) tokens.selectionAccent else tokens.mutedFg,
                     modifier = Modifier.padding(start = 6.dp),
                 )
             }
@@ -1392,11 +1389,11 @@ private fun RailRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 fontSize = typeMeta(),
-                color = tvMuted,
+                color = tokens.mutedFg,
             )
             if (count != null) {
                 Spacer(Modifier.weight(1f))
-                Text(count.toString(), fontSize = typeMeta(), color = tvMuted)
+                Text(count.toString(), fontSize = typeMeta(), color = tokens.mutedFg)
             }
         }
     }
@@ -1544,13 +1541,14 @@ private fun SeriesHeroView(
 ) {
     val hero = series.toHero()
     if (hero.title == null && hero.posterUrl == null && hero.about == null) return
+    val tokens = LocalMelliferaTokens.current
     Column(modifier = Modifier.padding(bottom = 8.dp)) {
         val title = hero.title
         if (breadcrumbLabel != null && title != null) {
             Text(
                 "$breadcrumbLabel › $title",
                 fontSize = typeMeta(),
-                color = tvMuted,
+                color = tokens.mutedFg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(bottom = 2.dp),
@@ -1583,14 +1581,14 @@ private fun SeriesHeroView(
                         Text(
                             about.facts,
                             fontSize = typeMeta(),
-                            color = tvMuted,
+                            color = tokens.mutedFg,
                             modifier = Modifier.padding(top = 3.dp),
                         )
                     }
                     Text(
                         about.description,
                         fontSize = typeSmall(),
-                        color = tvMuted,
+                        color = tokens.mutedFg,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 4.dp),
@@ -1604,10 +1602,10 @@ private fun SeriesHeroView(
                                 Text(
                                     genre,
                                     fontSize = typeMeta(),
-                                    color = tvMuted,
+                                    color = tokens.mutedFg,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
-                                        .border(1.dp, railBorder, RoundedCornerShape(50))
+                                        .border(1.dp, tokens.border, RoundedCornerShape(50))
                                         .padding(horizontal = 4.dp, vertical = 1.dp),
                                 )
                             }
@@ -1660,6 +1658,7 @@ private fun CardView(
     // var(--radius) 8px ÷ 2 — the file's card radius): the artwork box
     // clips to it so the tile renders the SPA's radius-clipped look.
     val cardShape = RoundedCornerShape(4.dp)
+    val tokens = LocalMelliferaTokens.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1738,7 +1737,7 @@ private fun CardView(
             Text(
                 caption,
                 fontSize = typeMeta(),
-                color = tvMuted,
+                color = tokens.mutedFg,
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
@@ -1751,7 +1750,7 @@ private fun CardView(
             Text(
                 card.footer,
                 fontSize = typeMeta(),
-                color = tvMuted,
+                color = tokens.mutedFg,
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
@@ -1851,7 +1850,7 @@ private fun PhotoTileImage(
                     .blur(PHOTO_FILL_BLUR),
             )
         } else {
-            Box(modifier = Modifier.fillMaxSize().background(AppCanvas))
+            Box(modifier = Modifier.fillMaxSize().background(LocalMelliferaTokens.current.canvas))
         }
         Image(
             painter = painter,
@@ -1879,23 +1878,24 @@ internal fun routeDirectionEvent(
 
 /**
  * The in-progress bar (the SPA's InProgressBar idiom, WatchedStates.tsx): a
- * rounded --border track ([inProgressTrack]) with the bg-primary fill
- * ([inProgressFill]) at the served percent. The caller owns the tri-state —
- * a watched card never reaches here.
+ * rounded border track (the sunken role) with the theme-fixed green fill
+ * ([TypeAccents.okGreen]) at the served percent. The caller owns the
+ * tri-state — a watched card never reaches here.
  */
 @Composable
 internal fun InProgressBar(percent: Int, accent: Color, modifier: Modifier = Modifier) {
+    val tokens = LocalMelliferaTokens.current
     Box(
         modifier = modifier
             .height(3.dp)
             .clip(RoundedCornerShape(2.dp))
-            .background(inProgressTrack),
+            .background(tokens.surfaceSunken),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxHeight()
                 .fillMaxWidth(percent / 100f)
-                .background(inProgressFill),
+                .background(TypeAccents.okGreen),
         )
     }
 }

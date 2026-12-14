@@ -53,12 +53,8 @@ import tv.mellifera.dpad.routePlayerKey
 import tv.mellifera.dpad.toDpadKey
 import tv.mellifera.state.Phase
 import tv.mellifera.state.PlaybackState
-import tv.mellifera.ui.chipColor
-import tv.mellifera.ui.tvAccent
-import tv.mellifera.ui.tvDestructive
-import tv.mellifera.ui.tvDestructiveBorder
+import tv.mellifera.ui.LocalMelliferaTokens
 import tv.mellifera.ui.tvInitialFocus
-import tv.mellifera.ui.tvMuted
 import tv.mellifera.ui.typeHeading
 import tv.mellifera.ui.typeMeta
 import tv.mellifera.ui.typeReadout
@@ -294,6 +290,7 @@ private fun BoxScope.SkipChip(active: SkipSection?) {
 private fun BoxScope.AutoNextCard(playback: PlayerOrchestration) {
     val offer by playback.nextUp.collectAsState()
     val countdown by playback.countdown.collectAsState()
+    val tokens = LocalMelliferaTokens.current
     val next = offer ?: return
     Column(
         modifier = Modifier
@@ -307,13 +304,13 @@ private fun BoxScope.AutoNextCard(playback: PlayerOrchestration) {
     ) {
         Text("Следующая серия", fontSize = typeSmall(), color = AUTO_NEXT_TONE.text)
         if (next.nameLine.isNotEmpty()) {
-            Text(next.nameLine, fontSize = typeMeta(), color = tvMuted)
+            Text(next.nameLine, fontSize = typeMeta(), color = tokens.mutedFg)
         }
         if (next.episodeTitle.isNotEmpty()) {
             Text(next.episodeTitle, fontSize = typeMeta(), color = AUTO_NEXT_TONE.text)
         }
         countdown?.let {
-            Text("Автопереход через $it с", fontSize = typeMeta(), color = tvMuted)
+            Text("Автопереход через $it с", fontSize = typeMeta(), color = tokens.mutedFg)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Button(onClick = { playback.play(next.itemId) }) { Text("Смотреть", fontSize = typeSmall()) }
@@ -363,6 +360,7 @@ private fun BoxScope.ControlsBar(playback: PlayerOrchestration) {
     val readout by playback.readout.collectAsState()
     val info by playback.info.collectAsState()
     val voiceovers by playback.voiceovers.collectAsState()
+    val tokens = LocalMelliferaTokens.current
     val durationMs = readout.durationMs
     Column(
         modifier = Modifier
@@ -374,14 +372,14 @@ private fun BoxScope.ControlsBar(playback: PlayerOrchestration) {
     ) {
         if (durationMs > 0) {
             // The seek bar: position over duration, clamped (the watchedPercent
-            // law) — tvAccent fill on the chip-bg track, a 14dp tvAccent knob
-            // centered on the playhead (clamped inside the track) (the D11
-            // tokens).
+            // law) — the selectionAccent fill on the sunken track, a 14dp
+            // selectionAccent knob centered on the playhead (clamped inside
+            // the track) — the same roles the web player's vars resolve.
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
-                    .background(chipColor),
+                    .background(tokens.surfaceSunken),
             ) {
                 val fraction =
                     (readout.positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
@@ -389,14 +387,14 @@ private fun BoxScope.ControlsBar(playback: PlayerOrchestration) {
                     modifier = Modifier
                         .fillMaxWidth(fraction)
                         .fillMaxHeight()
-                        .background(tvAccent),
+                        .background(tokens.selectionAccent),
                 )
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .offset(x = (maxWidth * fraction - 7.dp).coerceIn(0.dp, maxWidth - 14.dp))
                         .size(14.dp)
-                        .background(tvAccent, CircleShape),
+                        .background(tokens.selectionAccent, CircleShape),
                 )
             }
         }
@@ -413,7 +411,7 @@ private fun BoxScope.ControlsBar(playback: PlayerOrchestration) {
                 },
                 fontSize = typeReadout(),
             )
-            Text("← → перемотка · OK пауза · Back скрыть", fontSize = typeSmall(), color = tvMuted)
+            Text("← → перемотка · OK пауза · Back скрыть", fontSize = typeSmall(), color = tokens.mutedFg)
         }
         info?.let { InfoBlocks(it) }
         if (voiceovers.isNotEmpty()) {
@@ -422,7 +420,7 @@ private fun BoxScope.ControlsBar(playback: PlayerOrchestration) {
             Text(
                 "Озвучка: " + voiceovers.joinToString(" · ") { it.label },
                 fontSize = typeMeta(),
-                color = tvMuted,
+                color = tokens.mutedFg,
             )
         }
     }
@@ -438,17 +436,18 @@ private fun BoxScope.ControlsBar(playback: PlayerOrchestration) {
  */
 @Composable
 private fun InfoBlocks(info: PlayerInfoBlocks) {
+    val tokens = LocalMelliferaTokens.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (info.eyebrow != null || info.heading != null) {
             Column {
-                info.eyebrow?.let { Text(it, fontSize = typeMeta(), color = tvMuted) }
+                info.eyebrow?.let { Text(it, fontSize = typeMeta(), color = tokens.mutedFg) }
                 info.heading?.let { Text(it, fontSize = typeSmall()) }
             }
         }
         info.episodeDescription?.let {
             Column {
                 Text("Серия", fontSize = typeMeta())
-                Text(it, fontSize = typeMeta(), color = tvMuted)
+                Text(it, fontSize = typeMeta(), color = tokens.mutedFg)
             }
         }
         if (info.cast.isNotEmpty()) {
@@ -457,7 +456,7 @@ private fun InfoBlocks(info: PlayerInfoBlocks) {
                 info.cast.forEach { entry -> CastRow(entry.toCastRow()) }
             }
         }
-        info.about?.let { Text(it, fontSize = typeMeta(), color = tvMuted) }
+        info.about?.let { Text(it, fontSize = typeMeta(), color = tokens.mutedFg) }
     }
 }
 
@@ -490,7 +489,7 @@ private fun CastRow(row: CastRow) {
         }
         Column {
             Text(row.name, fontSize = typeMeta())
-            row.role?.let { Text(it, fontSize = typeMeta(), color = tvMuted) }
+            row.role?.let { Text(it, fontSize = typeMeta(), color = LocalMelliferaTokens.current.mutedFg) }
         }
     }
 }
@@ -504,19 +503,20 @@ private fun PassiveOverlay(playback: PlayerOrchestration, content: @Composable (
 
 /**
  * The Dead/Failed banner's destructive treatment (the SPA's banner law):
- * [tvDestructive] text on a destructive-tinted surface with the destructive
+ * the mode's destructive role as text and surface tint, with its derived
  * border — bg-destructive/10 + border-destructive/40 over the shell's
- * transparent surface (styles/index.css .dark).
+ * transparent surface (styles/index.css).
  */
 @Composable
 private fun DestructiveBanner(text: String) {
+    val tokens = LocalMelliferaTokens.current
     Box(
         modifier = Modifier
-            .background(tvDestructive.copy(alpha = 0.10f), RoundedCornerShape(4.dp))
-            .border(1.dp, tvDestructiveBorder, RoundedCornerShape(4.dp))
+            .background(tokens.destructive.copy(alpha = 0.10f), RoundedCornerShape(4.dp))
+            .border(1.dp, tokens.destructiveBorder, RoundedCornerShape(4.dp))
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        Text(text, color = tvDestructive)
+        Text(text, color = tokens.destructive)
     }
 }
 

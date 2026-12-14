@@ -27,8 +27,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import tv.mellifera.dpad.DpadKey
 import tv.mellifera.dpad.toDpadKey
+import tv.mellifera.ui.LocalMelliferaTokens
 import tv.mellifera.ui.typeSmall
-import tv.mellifera.ui.tvMuted
 
 /**
  * The photo viewer (task 8.13 — the operator-reported gap: OK on a photo
@@ -98,7 +98,7 @@ fun PhotoViewer(
                 photoDimensions(document),
             ),
             fontSize = typeSmall(),
-            color = tvMuted,
+            color = LocalMelliferaTokens.current.mutedFg,
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(16.dp),

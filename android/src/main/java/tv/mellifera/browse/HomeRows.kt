@@ -50,15 +50,14 @@ import tv.mellifera.home.ResumeCardModel
 import tv.mellifera.home.toAnchorCard
 import tv.mellifera.home.toResumeCard
 import tv.mellifera.net.LibraryDto
+import tv.mellifera.ui.LocalMelliferaTokens
 import tv.mellifera.ui.LocalUiScale
 import tv.mellifera.ui.typeBody
 import tv.mellifera.ui.typeHeading
 import tv.mellifera.ui.typeMeta
 import tv.mellifera.ui.typeSmall
-import tv.mellifera.ui.railBorder
 import tv.mellifera.ui.requestFocusSafely
 import tv.mellifera.ui.tvFocusStyle
-import tv.mellifera.ui.tvMuted
 
 /**
  * The home surface's rows (design D4, wireframe 3.1): the Continue row
@@ -323,7 +322,7 @@ private fun HomeCardShell(
             // The SPA continue-row card chrome (Home.tsx:407 rounded-md
             // border p-3): the bordered rounded shell the card content
             // sits inside.
-            .border(1.dp, railBorder, cardShape)
+            .border(1.dp, LocalMelliferaTokens.current.border, cardShape)
             .padding(6.dp)
             .bringIntoViewRequester(intoView)
             .focusRequester(requester)
@@ -405,7 +404,7 @@ private fun ResumeCard(
             Text(
                 model.seriesName,
                 fontSize = typeMeta(),
-                color = tvMuted,
+                color = LocalMelliferaTokens.current.mutedFg,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -425,14 +424,14 @@ private fun ResumeCard(
             Text(
                 model.episodeTitle,
                 fontSize = typeMeta(),
-                color = tvMuted,
+                color = LocalMelliferaTokens.current.mutedFg,
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
         Text(
             model.positionLine,
             fontSize = typeMeta(),
-            color = tvMuted,
+            color = LocalMelliferaTokens.current.mutedFg,
             modifier = Modifier.padding(top = 2.dp),
         )
         if (model.percent != null) {
@@ -504,7 +503,7 @@ private fun AnchorCard(
             Text(
                 NEXT_OFFER_PREFIX + model.nextLabel,
                 fontSize = typeMeta(),
-                color = tvMuted,
+                color = LocalMelliferaTokens.current.mutedFg,
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
@@ -512,7 +511,7 @@ private fun AnchorCard(
             Text(
                 model.libraryName,
                 fontSize = typeMeta(),
-                color = tvMuted,
+                color = LocalMelliferaTokens.current.mutedFg,
                 modifier = Modifier.padding(top = 2.dp),
             )
         }

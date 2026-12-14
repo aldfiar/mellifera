@@ -21,8 +21,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import tv.mellifera.dpad.DpadKey
+import tv.mellifera.ui.LocalMelliferaTokens
 import tv.mellifera.ui.tvFocusStyle
-import tv.mellifera.ui.tvMuted
 import tv.mellifera.ui.typeMeta
 import tv.mellifera.ui.typeSmall
 
@@ -105,7 +105,7 @@ fun EpisodeCard(
             Text(
                 card.duration,
                 fontSize = typeMeta(),
-                color = tvMuted,
+                color = LocalMelliferaTokens.current.mutedFg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

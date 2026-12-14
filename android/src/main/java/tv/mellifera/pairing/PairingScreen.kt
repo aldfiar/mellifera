@@ -23,8 +23,8 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import tv.mellifera.browse.PARITY_OVERSCAN_X
 import tv.mellifera.browse.PARITY_OVERSCAN_Y
+import tv.mellifera.ui.LocalMelliferaTokens
 import tv.mellifera.ui.tvFocusStyle
-import tv.mellifera.ui.tvForeground
 import tv.mellifera.ui.tvInitialFocus
 import tv.mellifera.ui.typeBody
 import tv.mellifera.ui.typeCode
@@ -106,7 +106,7 @@ private fun AddressEntry(flow: PairingFlow, hint: String?) {
             .padding(bottom = 2.dp)
             .tvInitialFocus()
             .tvFocusStyle(),
-        textStyle = TextStyle(color = tvForeground, fontSize = typeReadout()),
+        textStyle = TextStyle(color = LocalMelliferaTokens.current.foreground, fontSize = typeReadout()),
     )
     Text(ADDRESS_FIELD_HELPER, fontSize = typeBody(), modifier = Modifier.padding(bottom = 8.dp))
     PrimaryAction(flow, "Подключить", initial = false) { flow.submitAddress(address) }

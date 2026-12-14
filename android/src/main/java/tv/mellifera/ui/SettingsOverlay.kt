@@ -54,6 +54,9 @@ import tv.mellifera.dpad.toDpadKey
  *   overlay is open).
  * - «Постеров в ряду» / «Эпизодов в ряду» — the same cycle law over their
  *   column rings; absence = «Авто» ([columnOptionLabel]).
+ * - «Тема» — the same cycle law over the theme ring ([THEME_OPTIONS]):
+ *   dark→light→dark; the executor leg persists through [UiPrefs.setThemeMode]
+ *   and App's root provider re-themes live (tokens, scheme, canvas).
  * - «Поделиться диагностикой» — the share affordance moved here from the
  *   retired browse-top corner section; still telemetry-gated (the row
  *   renders only while the gate is on).
@@ -77,6 +80,9 @@ val POSTER_COLUMN_OPTIONS: List<Int?> = listOf(null, 4, 5, 6, 7)
 /** The episode-columns ring — «Авто» (null) first, then the ruled lanes. */
 val EPISODE_COLUMN_OPTIONS: List<Int?> = listOf(null, 2, 3, 4)
 
+/** The theme ring — the [ThemeMode] enum order: dark→light→dark. */
+val THEME_OPTIONS: List<ThemeMode> = ThemeMode.entries.toList()
+
 /**
  * One step around a non-empty options ring: forward past the last option
  * wraps to the first, backward past the first wraps to the last. A current
@@ -99,6 +105,7 @@ internal enum class SettingsRow(val label: String) {
     Scale("Масштаб интерфейса"),
     PosterColumns("Постеров в ряду"),
     EpisodeColumns("Эпизодов в ряду"),
+    Theme("Тема"),
     ShareDiagnostics("Поделиться диагностикой"),
     Server("Сервер"),
     Unlink("Отвязать устройство"),
@@ -151,6 +158,7 @@ internal sealed interface SettingsEffect {
     data class SetScale(val mode: UiScaleMode) : SettingsEffect
     data class SetPosterColumns(val columns: Int?) : SettingsEffect
     data class SetEpisodeColumns(val columns: Int?) : SettingsEffect
+    data class SetTheme(val mode: ThemeMode) : SettingsEffect
 
     /** The Android share sheet over the session's collected diagnostics. */
     data object ShareDiagnostics : SettingsEffect
@@ -175,6 +183,7 @@ internal fun settingsEffect(
     scale: UiScaleMode,
     poster: Int?,
     episode: Int?,
+    theme: ThemeMode,
 ): SettingsEffect = when (act) {
     SettingsAct.Swallow -> SettingsEffect.None
     is SettingsAct.Move -> SettingsEffect.None // cursor-level, never dispatched to a row
@@ -184,6 +193,8 @@ internal fun settingsEffect(
             SettingsEffect.SetPosterColumns(cycleOption(POSTER_COLUMN_OPTIONS, poster, act.forward))
         SettingsRow.EpisodeColumns ->
             SettingsEffect.SetEpisodeColumns(cycleOption(EPISODE_COLUMN_OPTIONS, episode, act.forward))
+        SettingsRow.Theme ->
+            SettingsEffect.SetTheme(cycleOption(THEME_OPTIONS, theme, act.forward))
         SettingsRow.ShareDiagnostics, SettingsRow.Server, SettingsRow.Unlink -> SettingsEffect.None
     }
     SettingsAct.Activate -> when (row) {
@@ -192,6 +203,8 @@ internal fun settingsEffect(
             SettingsEffect.SetPosterColumns(cycleOption(POSTER_COLUMN_OPTIONS, poster, forward = true))
         SettingsRow.EpisodeColumns ->
             SettingsEffect.SetEpisodeColumns(cycleOption(EPISODE_COLUMN_OPTIONS, episode, forward = true))
+        SettingsRow.Theme ->
+            SettingsEffect.SetTheme(cycleOption(THEME_OPTIONS, theme, forward = true))
         SettingsRow.ShareDiagnostics -> SettingsEffect.ShareDiagnostics
         SettingsRow.Server -> SettingsEffect.None
         SettingsRow.Unlink -> SettingsEffect.UnlinkDevice
@@ -210,6 +223,8 @@ fun SettingsOverlay(prefs: UiPrefs, viewModel: AppViewModel, onDismiss: () -> Un
     val scale by prefs.uiScale.collectAsState()
     val poster by prefs.gridColumns.collectAsState()
     val episode by prefs.episodeColumns.collectAsState()
+    val theme by prefs.themeMode.collectAsState()
+    val tokens = LocalMelliferaTokens.current
     val context = LocalContext.current
     Box(
         modifier = Modifier
@@ -220,7 +235,7 @@ fun SettingsOverlay(prefs: UiPrefs, viewModel: AppViewModel, onDismiss: () -> Un
         Column(
             modifier = Modifier
                 .width(420.dp)
-                .background(chipColor, RoundedCornerShape(12.dp))
+                .background(tokens.surfacePanel, RoundedCornerShape(12.dp))
                 .padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
             Text(
@@ -243,12 +258,13 @@ fun SettingsOverlay(prefs: UiPrefs, viewModel: AppViewModel, onDismiss: () -> Un
                         SettingsRow.Scale -> scale.label
                         SettingsRow.PosterColumns -> columnOptionLabel(poster)
                         SettingsRow.EpisodeColumns -> columnOptionLabel(episode)
+                        SettingsRow.Theme -> theme.label
                         SettingsRow.Server -> viewModel.serverAddress ?: "—"
                         SettingsRow.ShareDiagnostics, SettingsRow.Unlink -> null
                     },
                     actuation = { act ->
                         applyOverlayEffect(
-                            settingsEffect(row, act, scale, poster, episode),
+                            settingsEffect(row, act, scale, poster, episode, theme),
                             prefs,
                             viewModel,
                             context,
@@ -302,7 +318,7 @@ private fun SettingsOverlayRow(
         Text(row.label, fontSize = typeBody())
         Spacer(Modifier.weight(1f))
         if (value != null) {
-            Text(value, fontSize = typeSmall(), color = tvMuted)
+            Text(value, fontSize = typeSmall(), color = LocalMelliferaTokens.current.mutedFg)
         }
     }
 }
@@ -320,6 +336,7 @@ private fun applyOverlayEffect(
         is SettingsEffect.SetScale -> prefs.setUiScale(effect.mode)
         is SettingsEffect.SetPosterColumns -> prefs.setGridColumns(effect.columns)
         is SettingsEffect.SetEpisodeColumns -> prefs.setEpisodeColumns(effect.columns)
+        is SettingsEffect.SetTheme -> prefs.setThemeMode(effect.mode)
         SettingsEffect.ShareDiagnostics -> shareDiagnostics(context, viewModel)
         SettingsEffect.UnlinkDevice -> viewModel.onUnauthorized()
         SettingsEffect.None -> {}

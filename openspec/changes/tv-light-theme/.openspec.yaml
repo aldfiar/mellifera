@@ -1,0 +1,5 @@
+schema: lite
+created: 2026-12-14
+goal: "Light theme live on the Android TV app on main's tree: per-mode token
+  architecture, persistence flooring to dark, settings row, shell plumbing,
+  consumer swaps, JVM pins, theme-only device walk."

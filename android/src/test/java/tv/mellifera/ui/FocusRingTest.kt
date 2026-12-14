@@ -1,5 +1,6 @@
 package tv.mellifera.ui
 
+import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -13,9 +14,19 @@ import org.junit.Test
  * moves, the on-panel ring width moves with it: re-derive from the SPA
  * sources before shipping. The collections rail's rows are the one
  * rail-scoped exception ([railFocusRingWidthPx] — a fixed 2dp pastel band),
- * pinned here too.
+ * pinned here too. The ring's COLOR rides the mode's ring role
+ * ([MelliferaTokens.ring] — the SPA --ring), pinned per mode below.
  */
 class FocusRingTest {
+    @Test
+    fun the_ring_color_is_the_mode_ring_role() {
+        // DARK: the SPA's :focus-visible slate --ring (hsl 227.4 21.3%
+        // 82.5% = #C9CDDC, styles/index.css .dark) — the tone the retired
+        // RingSlate constant carried; LIGHT: web `:root` --ring #27272A.
+        assertEquals(Color(0xFFC9CDDC), MelliferaTokens.DARK.ring)
+        assertEquals(Color(0xFF27272A), MelliferaTokens.LIGHT.ring)
+    }
+
     @Test
     fun golden_dpr2_at_1920_is_the_spa_computed_width() {
         // Bounds floor(2/2)=1 .. floor(5/2)=2; the 0.2vw preference 3.84

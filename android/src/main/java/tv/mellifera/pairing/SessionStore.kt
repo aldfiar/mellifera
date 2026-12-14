@@ -3,6 +3,7 @@ package tv.mellifera.pairing
 import android.content.Context
 import java.net.URI
 import java.net.URISyntaxException
+import tv.mellifera.ui.ThemeMode
 import tv.mellifera.ui.UiScaleMode
 
 /**
@@ -49,16 +50,24 @@ class SessionStore(private val backing: SessionBacking) {
     fun writeEpisodeColumns(columns: Int?) =
         backing.put(KEY_EPISODE_COLUMNS, columns?.toString() ?: "auto")
 
+    fun readThemeMode(): ThemeMode? =
+        backing.get(KEY_THEME)?.let { raw ->
+            ThemeMode.entries.firstOrNull { it.name.lowercase() == raw }
+        }
+
+    fun writeThemeMode(mode: ThemeMode) = backing.put(KEY_THEME, mode.name.lowercase())
+
     private companion object {
         const val KEY_TOKEN = "device_token"
         const val KEY_ADDRESS = "server_address"
 
         // «ui_scale» = compact|regular|large, «grid_columns» = auto|4|5|6|7,
-        // «episode_columns» = auto|2|3|4 — private: callers read the typed
-        // accessors, never raw keys.
+        // «episode_columns» = auto|2|3|4, «theme» = dark|light — private:
+        // callers read the typed accessors, never raw keys.
         const val KEY_UI_SCALE = "ui_scale"
         const val KEY_GRID_COLUMNS = "grid_columns"
         const val KEY_EPISODE_COLUMNS = "episode_columns"
+        const val KEY_THEME = "theme"
     }
 }
 
