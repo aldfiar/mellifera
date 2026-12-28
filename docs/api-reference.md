@@ -183,7 +183,9 @@ when its facet closures are unwired. Viewer-scoped like the browse group:
 an invisible library is `404 not_found`. The SPA sends the folder params on
 movies libraries only (serials have no folder lane, photos no facet lane).
 (Facet *filters* on listings — the `param` names above as query params —
-filter `GET /items`; see the browse-scale notes.)
+filter `GET /items` and `GET /api/v1/series`; NEITHER listing takes a
+facet-`status` param — `status` is pinned to the enrichment-lifecycle
+filter on both grids. See the browse-scale notes.)
 
 ### `GET /api/v1/items?library={id}&status=&limit=&offset=` — list/filter items
 
@@ -318,14 +320,31 @@ seriesDTO mirrors itemDTO: `id` is the opaque `ser_<libraryID>_<sha16>`, plus
 serial-level `document` (opaque bytes), `schema_version`, and the series
 lifecycle `status` (`pending`/`stale`/`ready`/`deleted`).
 
+The optional `status` query param is the ROW-lifecycle filter (the
+tombstone serve law): absent or empty — the default — serves ACTIVE rows
+only, so a series whose folder vanished and whose row was swept to
+`deleted` never lists by default; a non-empty value is an exact-match
+passthrough, so an explicit `?status=deleted` serves tombstoned rows (the
+operator audit lane). No facet-`status` filter exists on this listing: the
+`status` param name is pinned to the lifecycle filter (the facet-status
+chip is excluded on the serial grid — the movies grid's exclusion law now
+on both grids); the library's declared genre/kind facet params still
+compose additively.
+
 ### `GET /api/v1/series/{id}` — fetch one series
 
-`200 OK` with the seriesDTO; `404` for an unknown series id.
+`200 OK` with the seriesDTO; `404 not_found` with the canonical error body
+for an unknown series id — and for a tombstoned (`deleted`) series, which
+is indistinguishable from an unknown one (no existence signal, never
+`403`, never an empty marker).
 
 ### `GET /api/v1/series/{id}/episodes` — a series' episode items
 
 `200 OK` with the SAME wire shape as `GET /api/v1/items`
-(`{"items":[itemDTO]}`); `404` for an unknown series id.
+(`{"items":[itemDTO]}`); `404` for an unknown series id. A tombstoned
+series' episode listing is the documented `200`-EMPTY law: the endpoint's
+item join already excludes deleted items, so it serves the empty set
+rather than an error.
 
 ### `GET /api/v1/items/{id}/playback` — the playback descriptor (browse group)
 

@@ -1,6 +1,6 @@
 # Project Structure
 
-<!-- wf:regen:stamp emitter=3 map_fp=composite:2ffff0a4438c58048a1b6ae8d9d39906b4b4d055099450d784d7f03395adc9dc -->
+<!-- wf:regen:stamp emitter=3 map_fp=composite:8955577f2705c91d89e53a434b9a493c4717ed6e033a950b8f1e04f61d9233d2 -->
 
 <!-- wf:regen:annotations -->
 # Mellifera — Project Structure
@@ -1542,8 +1542,8 @@ mellifera/
 │   ├── gradlew
 │   ├── gradlew.bat
 │   └── settings.gradle.kts
-├── cmd/                 # 42 files
-│   └── mellifera/  # 42 files
+├── cmd/                 # 43 files
+│   └── mellifera/  # 43 files
 │       ├── browse_wiring.go
 │       ├── browse_wiring_test.go
 │       ├── chain_mute_test.go
@@ -1575,6 +1575,7 @@ mellifera/
 │       ├── scanflight_test.go
 │       ├── segments_sweep.go
 │       ├── segments_sweep_test.go
+│       ├── series_derive_skip_test.go
 │       ├── served.go
 │       ├── served_test.go
 │       ├── suppression_test.go
@@ -1599,7 +1600,7 @@ mellifera/
 │   ├── prior-art.md
 │   ├── project_structure.md
 │   └── ui-roadmap.md
-├── internal/            # 368 files
+├── internal/            # 369 files
 │   ├── access/        # 5 files
 │   │   ├── context.go
 │   │   ├── context_test.go
@@ -1782,7 +1783,7 @@ mellifera/
 │   │   ├── state_test.go
 │   │   ├── user.go
 │   │   └── users_test.go
-│   ├── itest/         # 60 files
+│   ├── itest/         # 61 files
 │   │   ├── externalstubbin/                        # 3 files
 │   │   │   ├── main.go
 │   │   │   ├── pluginsvc.go
@@ -1836,6 +1837,7 @@ mellifera/
 │   │   ├── qa_resilience_test.go
 │   │   ├── qa_serial_e2e_test.go
 │   │   ├── qa_serial_watch_flow_test.go
+│   │   ├── qa_series_serve_law_joint_test.go
 │   │   ├── qa_shikimori_joint_test.go
 │   │   ├── qa_source_gate_joint_test.go
 │   │   ├── qa_streams_joint_test.go
@@ -1995,7 +1997,7 @@ mellifera/
 │       │   └── openapi.yaml
 │       ├── dist/               # 3 files
 │       │   ├── assets/     # 2 files
-│       │   │   ├── index-4_Sf0Dsb.js
+│       │   │   ├── index-Cpdw2GpV.js
 │       │   │   └── index-DM2mvo-y.css
 │       │   └── index.html
 │       ├── apk.go
@@ -2313,7 +2315,7 @@ mellifera/
 
 ## Generated artifacts
 
-- `.tmp/.source_map.json` — source map (files=744; auto-built on miss/stale by `wf index` consumers)
+- `.tmp/.source_map.json` — source map (files=746; auto-built on miss/stale by `wf index` consumers)
 - `.tmp/.project_context.json` — ABSENT (placeholder; context-derived fields unset — run /analyze)
 
 ## File Counts
@@ -2374,10 +2376,10 @@ mellifera/
 | android/src/test/java/tv/mellifera/playback/ | 8 |
 | android/src/test/java/tv/mellifera/state/ | 3 |
 | android/src/test/java/tv/mellifera/ui/ | 5 |
-| cmd/ | 42 |
-| cmd/mellifera/ | 42 |
+| cmd/ | 43 |
+| cmd/mellifera/ | 43 |
 | docs/ | 12 |
-| internal/ | 368 |
+| internal/ | 369 |
 | internal/access/ | 5 |
 | internal/api/ | 91 |
 | internal/api/testdata/ | 3 |
@@ -2388,7 +2390,7 @@ mellifera/
 | internal/browse/ | 7 |
 | internal/enrich/ | 43 |
 | internal/identity/ | 13 |
-| internal/itest/ | 60 |
+| internal/itest/ | 61 |
 | internal/itest/externalstubbin/ | 3 |
 | internal/itest/testdata/ | 1 |
 | internal/itest/testdata/element-parser/ | 1 |
