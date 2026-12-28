@@ -1019,11 +1019,11 @@ func (a *app) listItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, offset := parsePagination(r)
-	// The facet filter vocabulary minus `status`: on /items the `status`
-	// param NAME is pinned to the enrichment-
-	// lifecycle filter, so facet-status composes on /series only — the pin
-	// survives the vocabulary form; every other declared param adds
-	// conjunctively, unknown params stay ignored.
+	// The facet filter vocabulary minus `status`: on BOTH grids the `status`
+	// param NAME is pinned to the row lifecycle filter, so facet-status
+	// composes on neither — /series sheds it the same way (its law text lives
+	// at listSeries); every other declared param adds conjunctively, unknown
+	// params stay ignored.
 	facets := parseFacetFilters(r, a.facetVocab(id))
 	delete(facets, "status")
 	// 6.2 viewer scope — see getLibrary: an invisible library contributes
@@ -1372,20 +1372,23 @@ func strongETag(fi os.FileInfo) string {
 }
 
 // listSeries: ?library (required integer — a serial catalog is browsed within
-// one library) → store.QuerySeries → seriesListResponse; all statuses returned
-// ("" pass-through, unvalidated). Scored default (D7): FULL unpaged set, one
-// batched episode read; the watched stamp (D1) derives in the same walk;
-// ?sort=path restores path order, unscored.
+// one library) → store.QuerySeries → seriesListResponse. The `status` param is
+// the row lifecycle filter (the tombstone serve law, tombstone-lifecycle 3.2 —
+// the /items law mirrored on the series grid): empty = active series only,
+// 'deleted' audits tombstoned rows, any other value exact-matches unvalidated
+// (delegation). Scored default (D7): FULL unpaged set, one batched episode
+// read; the watched stamp (D1) derives in the same walk; ?sort=path restores
+// path order, unscored.
 //
 // @Summary      List a library's series
 // @Tags         series
 // @ID           list-series
 // @Router       /series [get]
 // @Param        library query int    true "library id filter"
+// @Param        status  query string false "status filter (empty = active series only — the serve law; 'deleted' audits tombstoned rows)"
 // @Param        sort    query string false "sort=path restores path order (default: recommendation score order, rec_score desc)"
 // @Param        genre   query string false "facet genres filter — only series whose resolved About block carries the value (composes with library/sort; unknown value → empty list)"
 // @Param        kind    query string false "facet kind filter — same law as genre"
-// @Param        status  query string false "facet status filter — same law as genre"
 // @Success      200 {object} seriesListResponse
 // @Failure      400 {object} errorBody
 // @Failure      500 {object} errorBody
@@ -1396,19 +1399,34 @@ func (a *app) listSeries(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "library query param must be an integer", false)
 		return
 	}
+	status := r.URL.Query().Get("status")
 	byPath, bad := parseSort(r, "path")
 	if bad != "" {
 		writeError(w, http.StatusBadRequest, "bad_request", bad, false)
 		return
 	}
 	facets := parseFacetFilters(r, a.facetVocab(id))
+	delete(facets, "status")
 	// 6.2 viewer scope — see getLibrary: an invisible library contributes
 	// nothing (the visibility-conjunct read is empty before any filter runs).
 	v, ctx := a.viewerFor(r)
-	series, err := a.deps.Store.QuerySeries(ctx, id, "", v)
+	series, err := a.deps.Store.QuerySeries(ctx, id, status, v)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error(), true)
 		return
+	}
+	// The serve law lands caller-side (the allFilteredItems idiom): the empty
+	// status reads every row and drops the tombstoned ones here, so a vanished
+	// series never serves on the default listing; a non-empty status passes
+	// through exact-match untouched (the audit lane stays exact).
+	if status == "" {
+		active := make([]store.Series, 0, len(series))
+		for i := range series {
+			if series[i].Status != statusDeleted {
+				active = append(active, series[i])
+			}
+		}
+		series = active
 	}
 	// Facet filters: id sets
 	// resolved cmd-side, the intersection applied in Go (facetFilter keeps
@@ -1499,8 +1517,9 @@ func (a *app) libraryEpisodes(ctx context.Context, v access.Viewer, libraryID in
 }
 
 // getSeries: {id} (opaque ser_ string — NOT integer-parsed) → store.GetSeries
-// → seriesResponse; document FULL and opaque (INV-full-document); missing row
-// → 404; watched stamp (D1) = same batched facts as the grid (wire parity).
+// → seriesResponse; document FULL and opaque (INV-full-document); a missing or
+// tombstoned row answers the same 404 (the serve boundary); watched stamp (D1)
+// = same batched facts as the grid (wire parity).
 //
 // @Summary      Get a single series with its full serial-level document
 // @Tags         series
@@ -1522,6 +1541,14 @@ func (a *app) getSeries(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error(), true)
+		return
+	}
+	// The serve boundary (the TestGetItemDeletedAnswersNotFound law): a
+	// tombstoned row answers the SAME 404 a missing row does — the unknown-id
+	// body verbatim (gone, not forbidden; the write routes keep accepting the
+	// id for the re-seed path).
+	if sr.Status == statusDeleted {
+		writeError(w, http.StatusNotFound, "not_found", "series "+id+" not found", false)
 		return
 	}
 	// Display namer off the series' own library — the same display_name the

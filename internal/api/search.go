@@ -161,8 +161,11 @@ func (a *app) searchHits(q string) (seriesIDs, itemIDs []string) {
 // read through the caller's Viewer. A hit whose row no longer exists (a
 // stale index can only degrade recall) or sits in an invisible library
 // reads as sql.ErrNoRows and drops silently — nothing leaks, not even
-// existence. Any other read error propagates (500 at the call site). The
-// optional scope drops rows outside the requested library.
+// existence; a hit whose row is tombstoned drops the same silent way (the
+// serve law — the index corpus filters deleted at build, but the tombstone
+// window until the next rebuild must not leak through serve). Any other
+// read error propagates (500 at the call site). The optional scope drops
+// rows outside the requested library.
 func (a *app) searchSeriesRows(ctx context.Context, v access.Viewer, ids []string, scope *int64) ([]store.Series, error) {
 	rows := make([]store.Series, 0, len(ids))
 	for _, id := range ids {
@@ -173,6 +176,9 @@ func (a *app) searchSeriesRows(ctx context.Context, v access.Viewer, ids []strin
 		if err != nil {
 			return nil, err
 		}
+		if sr.Status == statusDeleted {
+			continue
+		}
 		if scope != nil && sr.LibraryID != *scope {
 			continue
 		}
@@ -182,7 +188,9 @@ func (a *app) searchSeriesRows(ctx context.Context, v access.Viewer, ids []strin
 }
 
 // searchItemRows is searchSeriesRows over the item hit group — same
-// visibility conjunct, same silent drop, same error propagation.
+// visibility conjunct, same silent drop, same error propagation, and the
+// same tombstone drop (the item group carries the identical stale-index
+// freshness window).
 func (a *app) searchItemRows(ctx context.Context, v access.Viewer, ids []string, scope *int64) ([]store.Item, error) {
 	rows := make([]store.Item, 0, len(ids))
 	for _, id := range ids {
@@ -192,6 +200,9 @@ func (a *app) searchItemRows(ctx context.Context, v access.Viewer, ids []string,
 		}
 		if err != nil {
 			return nil, err
+		}
+		if it.Status == statusDeleted {
+			continue
 		}
 		if scope != nil && it.LibraryID != *scope {
 			continue

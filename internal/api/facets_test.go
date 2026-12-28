@@ -507,7 +507,7 @@ func TestFacetFilterParams(t *testing.T) {
 
 	// The resolved id sets (what the cmd-side facet corpus would resolve).
 	rec.series["genre=Adventure"] = map[string]bool{serA.ID: true, serB.ID: true}
-	rec.series["genre=Adventure&kind=movie&status=Ended"] = map[string]bool{serA.ID: true}
+	rec.series["genre=Adventure&kind=movie"] = map[string]bool{serA.ID: true}
 	rec.items["genre=Adventure"] = map[string]bool{itm1.ID: true, itm2.ID: true}
 	// The filter-then-window discriminator: the set EXCLUDES the first path
 	// row, so page one of the filtered path order starts at itm_2 (a
@@ -540,16 +540,24 @@ func TestFacetFilterParams(t *testing.T) {
 		}
 	})
 
-	t.Run("kind_and_status_conjunct_and_resolved_verbatim", func(t *testing.T) {
-		resp := doRequest(t, h, http.MethodGet, "/api/v1/series?library="+itoa64(lib)+"&genre=Adventure&kind=movie&status=Ended", "", adminToken)
+	t.Run("kind_conjunct_and_status_shed", func(t *testing.T) {
+		// The /series `status` param NAME is pinned to the row lifecycle
+		// filter (the tombstone serve law), so the request sheds the status
+		// leg — the recorder's FacetIDs call carries NO status, and a
+		// facet-status value cannot ride the series grid. The status VALUE
+		// still owns the rows (status=ready passes the live seeds); the
+		// exact-match passthrough of a non-empty value is pinned by the
+		// tombstone serve tests (TestListSeriesExcludesDeletedByDefault's
+		// audit lane).
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/series?library="+itoa64(lib)+"&genre=Adventure&kind=movie&status=ready", "", adminToken)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want 200", resp.StatusCode)
 		}
 		rows := decodeSeriesList(t, resp)
 		wantIDs(t, servedIDs(rows, func(d seriesDTO) string { return d.ID }), serA.ID)
-		if got := rec.lastCall(t); got != "genre=Adventure&kind=movie&status=Ended" {
-			t.Fatalf("FacetIDs resolved %q, want %q", got, "genre=Adventure&kind=movie&status=Ended")
+		if got := rec.lastCall(t); got != "genre=Adventure&kind=movie" {
+			t.Fatalf("FacetIDs resolved %q, want %q (the /series request sheds the status leg)", got, "genre=Adventure&kind=movie")
 		}
 	})
 

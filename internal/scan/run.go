@@ -42,12 +42,19 @@ type Deps struct {
 }
 
 // Result is the outcome of one scan: how many files the scanner emitted, how
-// many items reached the store, any soft per-file warnings, and the time bounds
-// of the run. api serializes it into the scan response on success.
+// many items reached the store, how many rows the post-drain sweeps advanced
+// to deleted, any soft per-file warnings, and the time bounds of the run. api
+// serializes it into the scan response on success.
 type Result struct {
 	LibraryID  int64
 	Discovered int
 	Persisted  int
+
+	// Swept int — rows the post-drain sweeps advanced to deleted; both
+	// sweepSeries and sweepItems count a row only on its successful
+	// tombstone put, so a soft-failed row is warned, never swept.
+	Swept int
+
 	Warnings   []string
 	StartedAt  time.Time
 	FinishedAt time.Time
@@ -233,6 +240,7 @@ func sweepSeries(ctx context.Context, st *store.Store, libraryID int64, observed
 			res.Warnings = append(res.Warnings, fmt.Sprintf("series sweep %q: %v", sr.RelativePath, err))
 			continue
 		}
+		res.Swept++
 	}
 	return nil
 }
@@ -289,6 +297,7 @@ func sweepItems(ctx context.Context, st *store.Store, libraryID int64, res *Resu
 				res.Warnings = append(res.Warnings, fmt.Sprintf("item sweep %q: %v", it.RelativePath, perr))
 				continue
 			}
+			res.Swept++
 		}
 		if len(rows) < itemSweepPageSize {
 			return nil
