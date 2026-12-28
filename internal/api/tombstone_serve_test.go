@@ -20,7 +20,10 @@ import (
 // inherits the law (a vanished episode feeds no per-series fact and stamps
 // no Watched off its dead ledger row), and the item-detail GET is the serve
 // boundary — a tombstoned row answers the same 404 a missing row does while
-// the write routes keep accepting the id. All over the REAL router wiring
+// the write routes keep accepting the id. The series grid carries the same
+// law (listSeries mirrors the /items serve law; the detail route answers the
+// same 404; global search drops dead hits in BOTH groups), pinned by the
+// Test*Series*/TestSearchDrops* tests below. All over the REAL router wiring
 // and a real store.
 
 // tombstoneRecsItem soft-deletes a seeded item row the way the sweep does
@@ -31,6 +34,16 @@ func tombstoneRecsItem(t *testing.T, st *store.Store, it store.Item) {
 	it.Status = statusDeleted
 	if err := st.PutItem(context.Background(), it); err != nil {
 		t.Fatalf("tombstone %s: %v", it.ID, err)
+	}
+}
+
+// tombstoneRecsSeries is tombstoneRecsItem over a series row (scan sweepSeries
+// writes the same way: the row's own document, status flipped).
+func tombstoneRecsSeries(t *testing.T, st *store.Store, sr store.Series) {
+	t.Helper()
+	sr.Status = statusDeleted
+	if err := st.PutSeries(context.Background(), sr); err != nil {
+		t.Fatalf("tombstone %s: %v", sr.ID, err)
 	}
 }
 
@@ -207,4 +220,126 @@ func TestGetItemDeletedAnswersNotFound(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("PUT progress on tombstoned id status = %d, want 200 (write routes stay functional)", resp.StatusCode)
 	}
+}
+
+// TestListSeriesExcludesDeletedByDefault pins the series listing's serve law
+// (the /items law mirrored on the series grid): an absent/empty ?status=
+// serves active series only, ?status=deleted keeps exact-match semantics as
+// the operator's audit window, and the `status` param name is pinned to the
+// row lifecycle — a facet-status value (an unknown facet conjunct) can never
+// ride the series grid again.
+func TestListSeriesExcludesDeletedByDefault(t *testing.T) {
+	h, st, lib := newRecsAPI(t)
+
+	live := seedRecsSeries(t, st, lib, "live-show", recsSeriesDoc("LiveShow"))
+	dead := seedRecsSeries(t, st, lib, "dead-show", recsSeriesDoc("DeadShow"))
+	tombstoneRecsSeries(t, st, dead)
+
+	t.Run("default_drops_dead", func(t *testing.T) {
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/series?library="+itoa64(lib), "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		rows := decodeSeriesList(t, resp)
+		wantIDs(t, servedIDs(rows, func(d seriesDTO) string { return d.ID }), live.ID)
+	})
+
+	t.Run("explicit_status_deleted_is_the_audit_window", func(t *testing.T) {
+		resp := doRequest(t, h, http.MethodGet, "/api/v1/series?library="+itoa64(lib)+"&status=deleted", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		rows := decodeSeriesList(t, resp)
+		wantIDs(t, servedIDs(rows, func(d seriesDTO) string { return d.ID }), dead.ID)
+	})
+}
+
+// TestGetSeriesDeletedAnswersNotFound pins the series detail's serve boundary
+// (the item-detail law mirrored): a tombstoned series answers the SAME 404
+// not_found a missing one does — the unknown-id body verbatim.
+func TestGetSeriesDeletedAnswersNotFound(t *testing.T) {
+	h, st, lib := newRecsAPI(t)
+
+	sr := seedRecsSeries(t, st, lib, "gone-show", recsSeriesDoc("GoneShow"))
+
+	resp := doRequest(t, h, http.MethodGet, "/api/v1/series/"+sr.ID, "", adminToken)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("live series status = %d, want 200", resp.StatusCode)
+	}
+
+	tombstoneRecsSeries(t, st, sr)
+
+	resp = doRequest(t, h, http.MethodGet, "/api/v1/series/"+sr.ID, "", adminToken)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("tombstoned series status = %d, want 404", resp.StatusCode)
+	}
+	eb := decodeError(t, resp)
+	if eb.Error.Code != "not_found" {
+		t.Fatalf("tombstoned series error code = %q, want not_found", eb.Error.Code)
+	}
+
+	// A never-seen id answers the same shape — status and error code — as a
+	// tombstone (gone, not forbidden).
+	resp = doRequest(t, h, http.MethodGet, "/api/v1/series/ser_never", "", adminToken)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing series status = %d, want 404", resp.StatusCode)
+	}
+	missing := decodeError(t, resp)
+	if missing.Error.Code != eb.Error.Code {
+		t.Fatalf("missing series code %q differs from tombstoned code %q", missing.Error.Code, eb.Error.Code)
+	}
+}
+
+// TestSearchDropsDeletedSeries pins BOTH search drops directly (the joint's
+// index-law leg rides the already-shipped build-time filter — a revert of the
+// serve drop would be invisible there): a tombstoned series hit and a
+// tombstoned item hit drop silently from their groups while the live hits
+// keep serving — the drop is row-scoped, never a corpus collapse.
+func TestSearchDropsDeletedSeries(t *testing.T) {
+	_, st, lib := newRecsAPI(t)
+
+	liveSer := seedRecsSeries(t, st, lib, "live-show", recsSeriesDoc("LiveShow"))
+	deadSer := seedRecsSeries(t, st, lib, "dead-show", recsSeriesDoc("DeadShow"))
+	liveItm := seedRecsItem(t, st, lib, "itm_s1", "standalone-live.mkv", map[string]any{}, time.Time{})
+	deadItm := seedRecsItem(t, st, lib, "itm_s2", "standalone-dead.mkv", map[string]any{}, time.Time{})
+	tombstoneRecsSeries(t, st, deadSer)
+	tombstoneRecsItem(t, st, deadItm)
+
+	deps := Deps{
+		AdminToken: adminToken,
+		Store:      st,
+		BrowseSearch: func(q string) ([]string, []string) {
+			if q == "dead" {
+				return []string{deadSer.ID}, []string{deadItm.ID}
+			}
+			return []string{liveSer.ID}, []string{liveItm.ID}
+		},
+	}
+	search := New(deps)
+
+	t.Run("dead_hits_drop_from_both_groups", func(t *testing.T) {
+		resp := doRequest(t, search, http.MethodGet, "/api/v1/search?q=dead", "", adminToken)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		sr := decodeSearch(t, resp)
+		if len(sr.Series) != 0 || len(sr.Items) != 0 {
+			t.Fatalf("search over dead hits served series=%d items=%d, want both empty (the stale-index window leaks)",
+				len(sr.Series), len(sr.Items))
+		}
+	})
+
+	t.Run("live_hits_keep_serving", func(t *testing.T) {
+		resp := doRequest(t, search, http.MethodGet, "/api/v1/search?q=live", "", adminToken)
+		defer resp.Body.Close()
+		sr := decodeSearch(t, resp)
+		wantIDs(t, servedIDs(sr.Series, func(d seriesDTO) string { return d.ID }), liveSer.ID)
+		wantIDs(t, servedIDs(sr.Items, func(d itemDTO) string { return d.ID }), liveItm.ID)
+	})
 }

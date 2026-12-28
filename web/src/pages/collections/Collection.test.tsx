@@ -938,6 +938,53 @@ describe("Collection — serial body (box 5.4)", () => {
     expect(within(enriched).queryByText("ready")).toBeNull();
   });
 
+  it("the serial chip lane omits the status facet while genre/kind chips render (the /series mount hands exclude=[\"status\"] to FacetChips)", async () => {
+    const SERIAL_FACETS: FacetDTO[] = [
+      { key: "genres", param: "genre", values: [{ value: "drama", count: 2 }] },
+      { key: "kind", param: "kind", values: [{ value: "tv", count: 2 }] },
+      // The decoy: a SERVED status facet. /series' `status` name is the row
+      // lifecycle filter (the serve law), so the lane must not render it —
+      // a status chip would send dead facet-status queries serving
+      // 200-empty grids.
+      {
+        key: "status",
+        param: "status",
+        values: [
+          { value: "ready", count: 2 },
+          { value: "deleted", count: 1 },
+        ],
+      },
+    ];
+    fetchWith({
+      // Earlier entries win: the facets seam precedes headerSeam — its broad
+      // "/api/v1/libraries" fragment would otherwise swallow the facets URL.
+      "/api/v1/libraries/1/facets": () =>
+        Promise.resolve(jsonResponse(200, { facets: SERIAL_FACETS })),
+      ...headerSeam("serial", 2),
+      "/api/v1/series?library=1": () =>
+        Promise.resolve(
+          jsonResponse(200, {
+            items: [
+              seriesRow({ id: "ser_1_a", dirNameRaw: "Show A", displayName: "Show A" }),
+              seriesRow({ id: "ser_1_b", dirNameRaw: "Show B", displayName: "Show B" }),
+            ],
+          }),
+        ),
+    });
+    renderCollection("1");
+
+    expect(await screen.findByRole("link", { name: /Show A/ })).toBeDefined();
+
+    // The lane renders the facets /series accepts…
+    expect(await screen.findByRole("group", { name: "Filter by genre" })).toBeDefined();
+    expect(screen.getByRole("group", { name: "Filter by kind" })).toBeDefined();
+    expect(screen.getByRole("button", { name: /drama/ })).toBeDefined();
+    // …and the status facet is absent, not dead chrome — the same exclusion
+    // the movies grid's mount carries, wired at the serial grid's mount.
+    expect(screen.queryByRole("group", { name: "Filter by status" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /deleted/ })).toBeNull();
+  });
+
   it("navigates a card into the episode flow, fetching the episodes endpoint exactly once", async () => {
     let episodesFetches = 0;
     fetchWith({

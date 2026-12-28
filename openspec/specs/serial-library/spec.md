@@ -541,7 +541,23 @@ composes before these reads; no series-specific visibility check exists) —
 and the episode listing of such a series SHALL yield the SAME `404
 not_found` as an unknown id (hidden ≡ unknown, never 403, never an empty
 marker); the library-scoped listing SHALL omit invisible libraries' series
-entirely. Handlers SHALL be pure
+entirely. A tombstoned series SHALL be absent from every surface that lists or
+serves series: the default listing (the `status` query param is the row
+lifecycle filter — empty, the default, serves ACTIVE rows only through a
+caller-side drop after the read; a non-empty value is an exact-match
+passthrough, so an explicit `?status=deleted` keeps working as the operator
+audit lane), the series detail route (`404 not_found` with the same unknown-id
+canonical body — a tombstoned row is indistinguishable from an unknown one),
+the global search hit group (the row drops silently, never an existence
+signal), the tombstoned series' own episode listing (`200` with an EMPTY list —
+the episodes route's item join already excludes deleted items, the item serve
+law's not-deleted join, so the endpoint serves the empty set rather than an
+error), and the enrichment derivation (the enrich-preview accounting and the
+frontier's serial set read live rows only — a dead series has nothing to
+enrich and no episode facts to serve the frontier). The store's series read
+keeps its ALL/exact-match semantics — the exclusion is caller-side, and the
+scan sweep's own unfiltered series read stays untouched (the sweep is the
+tombstone writer). Handlers SHALL be pure
 delegation; the admin mutating group SHALL be unchanged; no write endpoint for
 series or item documents SHALL be added by this change.
 
@@ -550,24 +566,10 @@ series or item documents SHALL be added by this change.
 - **WHEN** the route table is inspected and requests hit the series routes without a valid token
 - **THEN** the three series routes are mounted in the browse role group and unauthenticated calls yield `401` with the canonical error body and no side effect
 
-<!-- wf:probe id=e2feb234c74967df -->
-```bash
-set -e
-go test ./internal/api -run TestSeriesRoutesBrowseGated
-```
-<!-- /wf:probe -->
-
 #### Scenario: Episodes listing and 404 edges
 
 - **WHEN** a client lists the episodes of an existing series and then requests an unknown series id
 - **THEN** the episodes endpoint returns the series' episode items in the item wire shape, and the unknown id yields `404 not_found`
-
-<!-- wf:probe id=18b31cb62db7ceff -->
-```bash
-set -e
-go test ./internal/api -run TestSeriesEpisodesAndNotFound
-```
-<!-- /wf:probe -->
 
 #### Scenario: An invisible series is indistinguishable from an unknown one
 
@@ -578,6 +580,16 @@ go test ./internal/api -run TestSeriesEpisodesAndNotFound
 
 - **WHEN** a user session whose groups grant a now-restricted library requests one of its series by id, its episode listing, and the library-scoped series listing
 - **THEN** both direct routes answer `404 not_found` and the listing omits the series — identical to the ungranted answers, the floor riding the same viewer scoping with no series-specific branch
+
+#### Scenario: A tombstoned series is absent from the default listing
+
+- **WHEN** a series' folder vanishes and a clean re-scan's post-drain sweep advances its row to `deleted`, and the client then lists the library's series
+- **THEN** the default listing omits the tombstoned series while an explicit `?status=deleted` passthrough still serves it (the operator audit lane)
+
+#### Scenario: A tombstoned series answers unknown by id and in search
+
+- **WHEN** the client requests the tombstoned series by id and searches for its served display name
+- **THEN** the detail route answers `404 not_found` with the canonical body and the search omits the series hit — identical to the unknown-id answers, no existence signal
 
 ### Requirement: Additive posture
 

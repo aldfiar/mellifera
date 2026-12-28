@@ -158,11 +158,14 @@ against the same facet corpus the aggregates count with an in-Go filter over
 the library's rows, within the caller's visible libraries. A query param is a
 facet param only when the library's module declares it or the implicit trio
 supplies it; every other query param keeps its existing meaning and unknown
-params stay ignored. `/items` takes no facet-`status` param: the `status`
-param name on `/items` is pinned to the enrichment-lifecycle filter by the
-living specs (plugin-pipeline "Item status over the API"; async-enrichment's
-"new statuses SHALL list via the unchanged `GET /api/v1/items?status=`
-passthrough"). Filter matching SHALL read the SAME block of the resolver
+params stay ignored. Neither listing takes a facet-`status` param: the
+`status` param name is pinned to the enrichment-lifecycle filter on BOTH
+listings by the living specs (`/items` since its own serve law — plugin-pipeline
+"Item status over the API"; async-enrichment's "new statuses SHALL list via the
+unchanged `GET /api/v1/items?status=` passthrough"; `/series` by the
+serial-library serve law's exact-match audit lane). The `status` facet key
+keeps its canonical-param reservation and its aggregate counting — its chips
+simply do not ride the listings' query params. Filter matching SHALL read the SAME block of the resolver
 output the facet counting read for that key — string equality verbatim; a
 multi-value key (a cast array, a genres array) matches when ANY member equals
 the requested value. A module's `filter_fields` declaration SHALL be rejected
@@ -186,6 +189,11 @@ value SHALL yield 200 with an empty list, never an error.
   library grid
 - **THEN** the listing returns only series carrying that genre value, and
   deactivating the chip restores the unfiltered served order
+
+#### Scenario: The serial grid carries no facet-status chip
+
+- **WHEN** a serial library's facet corpus counts the implicit trio's status facet and the client renders the serial grid's chip lane
+- **THEN** no facet-status chip renders (the movies grid's exclusion law now on both grids) while the genre and kind chips do, and the facet's aggregate counts are unchanged
 
 #### Scenario: Filters compose with existing params
 

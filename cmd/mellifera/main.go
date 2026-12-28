@@ -787,11 +787,16 @@ func main() {
 				return libs, nil
 			},
 			// The watcher joins the SAME single-flight as the manual POST
-			// (D4); the (scan.Result, err) pair collapses to the error the
-			// watcher's trigger law wants (WARN, never fatal).
+			// (D4); the watcher's trigger law wants only the error (WARN,
+			// never fatal) — the success path is the mute one, so the one
+			// INFO line here is the sole record a watcher fire happened.
 			Scan: func(ctx context.Context, libraryID int64) error {
-				_, err := flight.run(ctx, libraryID, scanFn)
-				return err
+				res, err := flight.run(ctx, libraryID, scanFn)
+				if err != nil {
+					return err
+				}
+				slog.Info("watch: scan triggered", "library", libraryID, "discovered", res.Discovered, "persisted", res.Persisted, "swept", res.Swept)
+				return nil
 			},
 		}, watch.Config{ReconcileInterval: wi, Debounce: watchDebounce()})
 		go func() {
@@ -1363,6 +1368,14 @@ func newEnrichPreviewClosure(st *store.Store, reg *module.Registry) func(context
 			return api.EnrichPreview{}, fmt.Errorf("preview: query series lib %d: %w", libraryID, err)
 		}
 		for _, sr := range seriesRows {
+			// Tombstoned rows stay out of the accounting so the preview's
+			// counts match the work the queue will actually run (the queue
+			// derives from live series only; the api-side statusDeleted const
+			// does not cross the module boundary — the cmd "deleted" literal
+			// idiom).
+			if sr.Status == "deleted" {
+				continue
+			}
 			account(sr.ID, sr.ModuleID, sr.Document)
 		}
 		return pv, nil

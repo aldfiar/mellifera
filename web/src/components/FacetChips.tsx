@@ -18,9 +18,9 @@ import { cn } from "@/lib/utils";
 // hardcoded key union: a new declared facet renders with zero lane changes.
 //
 // Wiring is the caller's concern, passed in as `exclude`: params the riding
-// endpoint does not accept are NOT RENDERED rather than dead chrome — the
-// movies grid passes ["status"] because /items' `status` name is pinned to
-// the enrichment-lifecycle filter; the serial grid excludes nothing.
+// endpoint does not accept are NOT RENDERED rather than dead chrome — both
+// grids pass ["status"] because /items' and /series' `status` name is pinned
+// to the row lifecycle filter (each grid's mount hands the same exclusion).
 //
 // Absence laws:
 //   - photo libraries never MOUNT this component (Collection's PhotosBody

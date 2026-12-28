@@ -483,6 +483,12 @@ func sweepFrontier(ctx context.Context, st *store.Store, root string, enqueue fu
 			continue
 		}
 		for _, sr := range series {
+			// A tombstoned series contributes no Serial — the derivation
+			// reads live series only (the api-side statusDeleted const does
+			// not cross the module boundary; the cmd "deleted" literal idiom).
+			if sr.Status == "deleted" {
+				continue
+			}
 			items, err := st.QueryItemsBySeries(ctx, sr, seriesBacking(sr.Document), access.System())
 			if err != nil {
 				slog.Warn("orchestrator: query episodes failed", "series", sr.ID, "error", err)

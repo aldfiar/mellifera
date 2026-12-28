@@ -1093,11 +1093,11 @@ function usePagedItems(
 // the card), no paths, no lifecycle pills (D5).
 //
 // Facet chips (served-param-driven): the lane above the
-// grid, fed by the once-per-view /facets read. exclude=["status"] — /items
-// carries no facet-status param (its `status` name is pinned to the
-// enrichment-lifecycle filter), so a served status facet is not rendered
-// here. A chip pick is server-side (the params ride the request) and
-// restarts the page at offset 0, like a folder switch.
+// grid, fed by the once-per-view /facets read. exclude=["status"] — NEITHER
+// grid's endpoint carries a facet-status param (/items and /series pin their
+// `status` name to the row lifecycle filter), so a served status facet is
+// not rendered in either chip lane. A chip pick is server-side (the params
+// ride the request) and restarts the page at offset 0, like a folder switch.
 //
 // Folder chips (the PhotosBody lane): a depth-2 folders read feeds an All
 // chip plus one chip per served prefix (the label is the path as served).
@@ -1684,8 +1684,9 @@ function seriesBacking(doc: SeriesDTO["document"]): string | null {
 //
 // Facet chips (served-param-driven): the full lane above
 // the grid, wired into the /series query — each picked chip rides the request
-// as its served ?param= (single value per param, conjunct across params), no
-// endpoint exclusion (/series accepts every declared facet), the facets
+// as its served ?param= (single value per param, conjunct across params),
+// exclude=["status"] (the movies grid's exclusion applies here too — /series'
+// `status` name is pinned to the row lifecycle filter), the facets
 // themselves fetched once per view through the shared ["facets"] cache.
 // Exported (via SerialsBody below) for FacetChips' wiring tests.
 function SeriesGrid(props: {
@@ -1715,6 +1716,7 @@ function SeriesGrid(props: {
   const facetLane = (
     <FacetChips
       facets={facetsQuery.data?.facets}
+      exclude={["status"]}
       active={facets}
       onToggle={toggleFacet}
     />
