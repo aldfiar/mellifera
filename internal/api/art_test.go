@@ -582,9 +582,9 @@ func TestPosterOverrideFamily(t *testing.T) {
 		if len(got.Candidates) != 1 || got.Candidates[0].Source != artSelectionThumb {
 			t.Fatalf("candidates = %+v, want exactly the thumb candidate", got.Candidates)
 		}
-		want := "/items/itm_ep1/media?variant=thumb"
+		want := "/api/v1/items/itm_ep1/media?variant=thumb"
 		if got.Candidates[0].URL != want {
-			t.Fatalf("thumb url = %q, want %q (the client-side leg)", got.Candidates[0].URL, want)
+			t.Fatalf("thumb url = %q, want %q (the client-side leg on the prefixed route)", got.Candidates[0].URL, want)
 		}
 		// Pinning the thumb composes the client-side URL on the item wire.
 		put := doRequest(t, app.handler, http.MethodPut, "/api/v1/items/itm_ep1/poster", `{"selection":"thumb"}`, adminToken)

@@ -553,31 +553,69 @@ func TestArtworkJointFlow(t *testing.T) {
 		t.Fatalf("new winner art object: HTTP %d %d bytes, want 200 and the exact %d bytes", status2, len(body2), len(poster2))
 	}
 
-	// --- advisory observation (the wf-coder handoff flag, NOT a contract
-	// assert): the thumb candidate's served URL shape. The episode item
-	// carries the real frame-grabber fact once the chain's grabber stage
-	// lands; the server composes its thumb candidate url WITHOUT the
-	// /api/v1 prefix (itemThumbPath), while the SPA's overlay renders thumb
-	// cards via ENDPOINTS.itemMedia. Logged for the GATE 2 reviewer to
-	// adjudicate; deliberately not fixed here.
-	if epID, ok := qaArtFirstEpisode(t, j, srA.ID); ok {
-		var itemPosters struct {
-			Current    string           `json:"current"`
-			Candidates []map[string]any `json:"candidates"`
+	// --- leg 9: the episode thumb artwork CONTRACT (the handoff flag, now a
+	// contract leg): the episode item carries the real frame-grabber fact
+	// once the chain's grabber stage lands, so the own-thumbnail floor
+	// composes the item detail's served `artwork` — and the item posters
+	// envelope carries the "thumb" candidate from the SAME composition path.
+	// The joint wire law: BOTH composed URLs resolve against THIS server
+	// with the caller's bearer and answer 200 with an image/* Content-Type.
+	// Status alone proves nothing — the SPA fallback answers 200 text/html
+	// on any unrouted path; Content-Type is the discriminator.
+	epID, ok := qaArtFirstEpisode(t, j, srA.ID)
+	if !ok {
+		t.Fatalf("series %s lists no episodes, want the grabber-fact episode (a silent skip would green this leg)", srA.ID)
+	}
+	var itemDetail struct {
+		Item struct {
+			ID      string `json:"id"`
+			Artwork string `json:"artwork"`
+		} `json:"item"`
+	}
+	if status := doRequest(t, j.client, http.MethodGet,
+		j.srv.baseURL+"/api/v1/items/"+epID, j.token, nil, &itemDetail); status != http.StatusOK {
+		t.Fatalf("GET item %s: HTTP %d, want 200", epID, status)
+	}
+	if itemDetail.Item.Artwork == "" {
+		t.Fatalf("episode %s artwork = absent, want the own-thumb composition (the frame-grabber fact floors under the poster-less chain)", epID)
+	}
+	var itemPosters struct {
+		Current    string           `json:"current"`
+		Candidates []map[string]any `json:"candidates"`
+	}
+	if status := doRequest(t, j.client, http.MethodGet,
+		j.srv.baseURL+"/api/v1/items/"+epID+"/posters", j.token, nil, &itemPosters); status != http.StatusOK {
+		t.Fatalf("GET item %s posters: HTTP %d, want 200", epID, status)
+	}
+	thumbURL := ""
+	for _, c := range itemPosters.Candidates {
+		if c["source"] == "thumb" {
+			thumbURL, _ = c["url"].(string)
 		}
-		if status := doRequest(t, j.client, http.MethodGet,
-			j.srv.baseURL+"/api/v1/items/"+epID+"/posters", j.token, nil, &itemPosters); status == http.StatusOK {
-			for _, c := range itemPosters.Candidates {
-				if c["source"] == "thumb" {
-					t.Logf("QA OBSERVATION (handoff flag): thumb candidate url = %q (no /api/v1 prefix; the SPA rides ENDPOINTS.itemMedia instead)", c["url"])
-				}
-			}
+	}
+	if thumbURL == "" {
+		t.Fatalf("item %s posters candidates = %v, want a thumb candidate (the frame-grabber fact)", epID, itemPosters.Candidates)
+	}
+	if thumbURL != itemDetail.Item.Artwork {
+		t.Fatalf("thumb candidate url %q != served episode artwork %q, want ONE shared composition path", thumbURL, itemDetail.Item.Artwork)
+	}
+	for _, probe := range []struct{ name, url string }{
+		{"episode row artwork", itemDetail.Item.Artwork},
+		{"thumb candidate", thumbURL},
+	} {
+		status, header, _ := qaArtGetBytes(t, j.client, j.srv.baseURL+probe.url, j.token)
+		if status != http.StatusOK {
+			t.Fatalf("%s GET %s: HTTP %d, want 200", probe.name, probe.url, status)
+		}
+		if ct := header.Get("Content-Type"); !strings.HasPrefix(ct, "image/") {
+			t.Fatalf("%s GET %s: Content-Type %q, want image/* (a 200 text/html is the SPA index fallback, not artwork)", probe.name, probe.url, ct)
 		}
 	}
 }
 
 // qaArtFirstEpisode returns one series' first episode item id (ok=false when
-// none is listed — the observation leg is advisory and skips cleanly).
+// none is listed — the thumb-artwork contract leg turns that into a fatal:
+// the harness guarantees the grabber-fact episode, so absence is a failure).
 func qaArtFirstEpisode(t *testing.T, j *qaArtJoint, seriesID string) (string, bool) {
 	t.Helper()
 	var resp struct {

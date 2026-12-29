@@ -594,7 +594,7 @@ func qaTwoViewRequireFloored(t *testing.T, j *qaTwoViewJoint, token string) {
 		if it.Display != want[it.RelativePath] {
 			t.Errorf("muted item %q display = %q, want the floored %q", it.RelativePath, it.Display, want[it.RelativePath])
 		}
-		wantArt := "/items/" + it.ID + "/media?variant=thumb"
+		wantArt := "/api/v1/items/" + it.ID + "/media?variant=thumb"
 		if it.Artwork == nil || *it.Artwork != wantArt {
 			t.Errorf("muted item %q artwork = %s, want the item's own thumb route %q (never the muted source's poster)", it.RelativePath, qaTwoViewArtOr(it.Artwork), wantArt)
 		}
@@ -726,7 +726,7 @@ func TestSameCollectionTwoViewers(t *testing.T) {
 			// The episode card composes its OWN thumb (item-local media floors
 			// before the series fallback reads), not the staged series poster —
 			// the poster stays on the series row only.
-			wantArt := "/items/" + it.ID + "/media?variant=thumb"
+			wantArt := "/api/v1/items/" + it.ID + "/media?variant=thumb"
 			if it.Artwork == nil || *it.Artwork != wantArt {
 				t.Errorf("clean item %q artwork = %s, want the item's own thumb route %q", it.RelativePath, qaTwoViewArtOr(it.Artwork), wantArt)
 			}

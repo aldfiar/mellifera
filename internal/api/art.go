@@ -190,7 +190,7 @@ func thumbFact(doc map[string]any) string {
 // variant URL (the thumbnail stays client-side — composition only points at
 // it, never resolves its bytes).
 func itemThumbPath(itemID string) string {
-	return "/items/" + itemID + "/media?variant=" + mediaVariantThumb
+	return "/api/v1/items/" + itemID + "/media?variant=" + mediaVariantThumb
 }
 
 // resolveArtSelection maps one stored override selection onto its artwork
