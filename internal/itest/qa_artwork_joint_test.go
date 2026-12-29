@@ -553,11 +553,11 @@ func TestArtworkJointFlow(t *testing.T) {
 		t.Fatalf("new winner art object: HTTP %d %d bytes, want 200 and the exact %d bytes", status2, len(body2), len(poster2))
 	}
 
-	// --- leg 9: the episode thumb artwork CONTRACT (the handoff flag, now a
-	// contract leg): the episode item carries the real frame-grabber fact
-	// once the chain's grabber stage lands, so the own-thumbnail floor
-	// composes the item detail's served `artwork` — and the item posters
-	// envelope carries the "thumb" candidate from the SAME composition path.
+	// --- leg 9: the episode thumb artwork CONTRACT: the episode item carries
+	// the real frame-grabber fact once the chain's grabber stage lands, so
+	// the own-thumbnail floor composes the item detail's served `artwork` —
+	// and the item posters envelope carries the "thumb" candidate from the
+	// SAME composition path.
 	// The joint wire law: BOTH composed URLs resolve against THIS server
 	// with the caller's bearer and answer 200 with an image/* Content-Type.
 	// Status alone proves nothing — the SPA fallback answers 200 text/html
